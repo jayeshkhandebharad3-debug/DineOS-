@@ -24,6 +24,8 @@ import {
   hasPlanFeature,
   isSubscriptionOperational,
   normalizeIndianPhone,
+  normalizePlanId,
+  parseSubscriptionExpiryMs,
   validateExternalHttpUrl,
   validateSafeImageDataUrl,
   validateUpiId,
@@ -323,12 +325,17 @@ describe('5. Honest Revenue, MRR & Subscription Feature Gating', () => {
     expect(mrr).toBe(1999);
   });
 
-  it('enables QR ordering & KDS across all plans while gating waiter calls & GST billing by tier', () => {
+  it('enables QR ordering, KDS & waiter calls in Starter while gating Professional CSV/floor and Premium GST/multi-branch by tier', () => {
     expect(hasPlanFeature('starter', 'qr_menu')).toBe(true);
     expect(hasPlanFeature('starter', 'qr_ordering')).toBe(true);
     expect(hasPlanFeature('starter', 'kds')).toBe(true);
-    expect(hasPlanFeature('starter', 'waiter_calls')).toBe(false);
+    expect(hasPlanFeature('starter', 'waiter_calls')).toBe(true);
+    expect(hasPlanFeature('starter', 'reports_csv')).toBe(false);
+    expect(hasPlanFeature('starter', 'table_management')).toBe(false);
+    expect(hasPlanFeature('starter', 'gst_billing')).toBe(false);
+    expect(hasPlanFeature('starter', 'multi_branch')).toBe(false);
     expect(hasPlanFeature('professional', 'waiter_calls')).toBe(true);
+    expect(hasPlanFeature('professional', 'reports_csv')).toBe(true);
     expect(hasPlanFeature('professional', 'gst_billing')).toBe(false);
     expect(hasPlanFeature('premium', 'gst_billing')).toBe(true);
     expect(hasPlanFeature('premium', 'multi_branch')).toBe(true);
@@ -3136,6 +3143,451 @@ describe('18. Subscription Payment Submission Fix (UPI Transaction ID Validation
     expect(customerSrc).toContain('upiTransactionId: cleanUtr');
   });
 });
+
+describe('19. Starter Plan (₹499 / 30 Days) Waiter Panel, Call Waiter & Voice Announcement Access', () => {
+  it('preserves Starter pricing (₹499/30d, 15 tables), unlocks Waiter Panel & Call Waiter, and keeps Professional/Premium features gated', () => {
+    const starter = getPlanDefinition('starter');
+    const pro = getPlanDefinition('professional');
+    const prem = getPlanDefinition('premium');
+
+    expect(starter.monthlyPriceInr).toBe(499);
+    expect(starter.durationDays).toBe(30);
+    expect(starter.maxTables).toBe(15);
+    expect(pro.monthlyPriceInr).toBe(999);
+    expect(prem.monthlyPriceInr).toBe(1999);
+
+    expect(hasPlanFeature('starter', 'qr_menu')).toBe(true);
+    expect(hasPlanFeature('starter', 'qr_ordering')).toBe(true);
+    expect(hasPlanFeature('starter', 'kds')).toBe(true);
+    expect(hasPlanFeature('starter', 'waiter_calls')).toBe(true);
+    expect(hasPlanFeature('starter', 'menu_management')).toBe(true);
+    expect(hasPlanFeature('starter', 'table_qr')).toBe(true);
+
+    // Must NOT unlock Professional/Premium-only features in Starter
+    expect(hasPlanFeature('starter', 'reports_csv')).toBe(false);
+    expect(hasPlanFeature('starter', 'table_management')).toBe(false);
+    expect(hasPlanFeature('starter', 'gst_billing')).toBe(false);
+    expect(hasPlanFeature('starter', 'advanced_staff')).toBe(false);
+    expect(hasPlanFeature('starter', 'advanced_analytics')).toBe(false);
+    expect(hasPlanFeature('starter', 'multi_branch')).toBe(false);
+  });
+
+  it('allows active Starter hotel Call Waiter, Waiter Panel notifications, voice announcements, Accept/Complete workflow, and blocks expired Starter accounts', () => {
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `dineos-starter-waiter-test-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+    );
+
+    try {
+      const store = new DineOsTenantStore({
+        filePath: tmpFile,
+        sessionSecret: 'dineos_starter_waiter_secret_2026',
+      });
+      const adminActor = { uid: 'super_admin_test', email: 'jayeshkhandebharad3@gmail.com' };
+
+      const starterHotel = store.createHotelByAdmin(
+        {
+          name: 'Cafe Deccan Starter',
+          ownerName: 'Sagar Kulkarni',
+          phone: '9822666111',
+          email: 'sagar@deccanstarter.in',
+          address: 'Kothrud',
+          city: 'Pune',
+          planId: 'starter',
+          subscriptionStartDate: '2026-06-01',
+          subscriptionExpiryDate: '2027-06-01',
+          status: 'active',
+          tempPassword: 'StarterPass#2026',
+        },
+        adminActor
+      );
+      const tid = starterHotel.hotel.tenantId;
+
+      // Owner logs in on active Starter plan
+      const login = store.authenticateHotelOwner(starterHotel.loginId, 'StarterPass#2026');
+      expect(login.session.tenantId).toBe(tid);
+
+      const ws1 = store.getTenantWorkspace(tid);
+      expect(ws1.restaurant.planId).toBe('starter');
+      expect(canAccessModule('hotel_owner', 'waiter_panel')).toBe(true);
+      expect(hasPlanFeature(ws1.restaurant.planId, 'waiter_calls')).toBe(true);
+      expect(evaluateHotelOwnerAccess(ws1.restaurant.status, ws1.subscription).allowed).toBe(true);
+
+      // Customer presses Call Waiter from Starter hotel's table QR menu
+      const targetTable = ws1.tables[0];
+      const call = store.createPublicWaiterCall({
+        restaurantSlug: starterHotel.hotel.slug,
+        tokenId: targetTable.qrTokenId,
+        reason: 'Call Waiter',
+      });
+      expect(call.tenantId).toBe(tid);
+      expect(call.tableNumber).toBe(targetTable.tableNumber);
+      expect(call.status).toBe('Open');
+
+      // Correct table number appears in Starter hotel's Waiter Panel workspace
+      const ws2 = store.getTenantWorkspace(tid);
+      expect(ws2.waiterCalls.some((c) => c.id === call.id && c.tableNumber === targetTable.tableNumber)).toBe(true);
+
+      // Voice announcement engine extracts & formats the table number cleanly
+      const voiceEvents = extractWaiterPanelEvents(tid, ws2.waiterCalls, ws2.tables);
+      expect(voiceEvents.some((e) => e.type === 'waiter_call' && e.tableNumber === targetTable.tableNumber)).toBe(true);
+      const spokenText = formatVoiceAnnouncementText(
+        { type: 'waiter_call', tableNumber: targetTable.tableNumber },
+        'en'
+      );
+      expect(spokenText).toContain('Waiter, please come to Table Number');
+      expect(spokenText).toContain(formatSpokenTableNumber(targetTable.tableNumber));
+
+      // Waiter / Owner accepts (Pending -> Accepted) and completes (Accepted -> Completed)
+      const accepted = store.updateWaiterCall(tid, call.id, 'Acknowledged');
+      expect(accepted.status).toBe('Acknowledged');
+      const completed = store.updateWaiterCall(tid, call.id, 'Resolved');
+      expect(completed.status).toBe('Resolved');
+
+      // Expired Starter hotel is strictly blocked from Waiter Panel & Call Waiter
+      store.updateHotelByAdmin(tid, { status: 'active', subscriptionExpiryDate: '2025-01-01' }, adminActor);
+      const wsExpired = store.getTenantWorkspace(tid);
+      expect(evaluateHotelOwnerAccess(wsExpired.restaurant.status, wsExpired.subscription).allowed).toBe(false);
+      expect(() => store.updateWaiterCall(tid, call.id, 'Acknowledged')).toThrow(StoreValidationError);
+      expect(() =>
+        store.createPublicWaiterCall({
+          restaurantSlug: starterHotel.hotel.slug,
+          tokenId: targetTable.qrTokenId,
+          reason: 'Call Waiter',
+        })
+      ).toThrow(StoreValidationError);
+    } finally {
+      try {
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+        if (fs.existsSync(`${tmpFile}.secrets.json`)) fs.unlinkSync(`${tmpFile}.secrets.json`);
+      } catch {
+        // ignore cleanup
+      }
+    }
+  });
+});
+
+// ============================================================================
+// SUITE 20: STARTER ₹499 LOGIN ACCESS, SESSION PERSISTENCE & ROUTING GUARDS
+// ============================================================================
+describe('Suite 20: Starter ₹499 Login Access, Session Secret Persistence & Routing Guards', () => {
+  it('normalizes plan IDs case-insensitively and evaluates date-only expiry through end of day IST', () => {
+    expect(normalizePlanId('Starter')).toBe('starter');
+    expect(normalizePlanId('STARTER')).toBe('starter');
+    expect(normalizePlanId('starter_499')).toBe('starter');
+    expect(normalizePlanId('Professional')).toBe('professional');
+    expect(normalizePlanId('pro')).toBe('professional');
+    expect(normalizePlanId('Premium')).toBe('premium');
+    expect(normalizePlanId('free_demo')).toBe('free_trial');
+
+    expect(getPlanDefinition('STARTER').monthlyPriceInr).toBe(499);
+    expect(hasPlanFeature('STARTER', 'waiter_calls')).toBe(true);
+    expect(hasPlanFeature('Professional', 'reports_csv')).toBe(true);
+    expect(hasPlanFeature('Premium', 'multi_branch')).toBe(true);
+
+    // Date-only expiry '2026-08-15' must remain active at 12:00 PM IST on 2026-08-15
+    const middayIstMs = Date.parse('2026-08-15T12:00:00.000+05:30');
+    const expiryMs = parseSubscriptionExpiryMs('2026-08-15');
+    expect(expiryMs).toBeGreaterThan(middayIstMs);
+    expect(
+      evaluateHotelOwnerAccess(
+        'active',
+        { status: 'active', expiryDateIso: '2026-08-15' },
+        undefined,
+        middayIstMs
+      ).allowed
+    ).toBe(true);
+
+    // Next day morning after '2026-08-15' must expire properly
+    const nextDayIstMs = Date.parse('2026-08-16T00:05:00.000+05:30');
+    expect(
+      evaluateHotelOwnerAccess(
+        'active',
+        { status: 'active', expiryDateIso: '2026-08-15' },
+        undefined,
+        nextDayIstMs
+      ).allowed
+    ).toBe(false);
+  });
+
+  it('allows active ₹499 Starter, ₹999 Professional, and ₹1,999 Premium login, persists session secrets across restart, and restores status on expiry extension', () => {
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `dineos-starter-login-regression-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+    );
+
+    try {
+      const store1 = new DineOsTenantStore({ filePath: tmpFile });
+      const adminActor = { uid: 'super_admin_test', email: 'jayeshkhandebharad3@gmail.com' };
+
+      // 1. Configure platform UPI QR, then register & approve a ₹499 Starter hotel via public registration + UPI payment flow
+      const tinyPng =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      store1.updatePlatformPaymentSettings(
+        {
+          upiId: 'dineos@okhdfcbank',
+          payeeName: 'DineOS Technologies',
+          qrImageDataUrl: tinyPng,
+        },
+        adminActor
+      );
+      const reg = store1.submitHotelRegistrationRequest({
+        hotelName: 'Sahyadri Pure Veg',
+        ownerName: 'Mahesh Patil',
+        phone: '9822777123',
+        email: 'mahesh@sahyadripureveg.in',
+        address: 'Paud Road, Kothrud',
+        city: 'Pune',
+        businessType: 'Restaurant',
+        foodType: 'pure_veg',
+        registrationType: 'paid_subscription',
+        planId: 'starter',
+      });
+      store1.acceptRegistrationRequestByAdmin(reg.request.requestId, adminActor);
+      store1.submitRegistrationPaymentProof({
+        requestId: reg.request.requestId,
+        email: 'mahesh@sahyadripureveg.in',
+        verificationCode: reg.verificationCode,
+        upiTransactionId: 'UTR499STARTER2026001',
+        screenshotDataUrl: tinyPng,
+        screenshotFileName: 'utr-499.png',
+      });
+      const approved = store1.approveRegistrationPaymentByAdmin(reg.request.requestId, adminActor);
+      const starterTenantId = approved.credentials.tenantId;
+
+      // 2. Active ₹499 Starter owner logs in and opens workspace
+      const starterLogin = store1.authenticateHotelOwner(
+        approved.credentials.loginId,
+        approved.credentials.tempPassword
+      );
+      expect(starterLogin.session.tenantId).toBe(starterTenantId);
+      expect(starterLogin.restaurant.planId).toBe('starter');
+      expect(starterLogin.restaurant.status).toBe('active');
+      expect(starterLogin.subscription?.planId).toBe('starter');
+      expect(starterLogin.subscription?.status).toBe('active');
+      expect(starterLogin.subscription?.monthlyAmountInr).toBe(499);
+
+      const accessDecision = evaluateHotelOwnerAccess(
+        starterLogin.restaurant.status,
+        starterLogin.subscription
+      );
+      expect(accessDecision.allowed).toBe(true);
+      expect(accessDecision.reasonCode).toBe('ok');
+
+      // Missing Pro/Premium features NEVER block Starter login or dashboard access
+      expect(hasPlanFeature('starter', 'waiter_calls')).toBe(true);
+      expect(hasPlanFeature('starter', 'reports_csv')).toBe(false);
+      expect(hasPlanFeature('starter', 'gst_billing')).toBe(false);
+      expect(hasPlanFeature('starter', 'multi_branch')).toBe(false);
+      expect(() => store1.assertOperationalSubscription(starterTenantId)).not.toThrow();
+
+      // 3. Simulate server restart (new DineOsTenantStore instance on same filePath, no explicit secret)
+      const store2 = new DineOsTenantStore({ filePath: tmpFile });
+      const verifiedAfterRestart = store2.verifySessionToken(starterLogin.token);
+      expect(verifiedAfterRestart.valid).toBe(true);
+      expect(verifiedAfterRestart.payload?.tenantId).toBe(starterTenantId);
+
+      const wsAfterRestart = store2.getTenantWorkspace(starterTenantId);
+      expect(wsAfterRestart.restaurant.planId).toBe('starter');
+      expect(wsAfterRestart.subscription?.status).toBe('active');
+
+      // 4. Extending an expired hotel's expiry date via Super Admin restores active subscription status
+      store2.updateHotelByAdmin(
+        starterTenantId,
+        { subscriptionExpiryDate: '2025-01-01' },
+        adminActor
+      );
+      expect(store2.syncSubscriptionExpiry(starterTenantId).expired).toBe(true);
+
+      const futureDate = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+      const reactivated = store2.updateHotelByAdmin(
+        starterTenantId,
+        { subscriptionExpiryDate: futureDate },
+        adminActor
+      );
+      expect(reactivated.subscription?.status).toBe('active');
+      expect(
+        evaluateHotelOwnerAccess(reactivated.hotel.status, reactivated.subscription).allowed
+      ).toBe(true);
+
+      // 5. Professional (₹999) and Premium (₹1,999) hotels continue logging in uninterrupted
+      const proHotel = store2.createHotelByAdmin(
+        {
+          name: 'Deccan Pro Kitchen',
+          ownerName: 'Ramesh Deshmukh',
+          phone: '9822777456',
+          email: 'ramesh@deccanpro.in',
+          address: 'FC Road',
+          city: 'Pune',
+          planId: 'professional',
+          subscriptionStartDate: new Date().toISOString().slice(0, 10),
+          subscriptionExpiryDate: futureDate,
+          status: 'active',
+          tempPassword: 'ProLogin#2026',
+        },
+        adminActor
+      );
+      const premHotel = store2.createHotelByAdmin(
+        {
+          name: 'Royal Heritage Palace',
+          ownerName: 'Vikram Pawar',
+          phone: '9822777789',
+          email: 'vikram@royalheritage.in',
+          address: 'Koregaon Park',
+          city: 'Pune',
+          planId: 'premium',
+          subscriptionStartDate: new Date().toISOString().slice(0, 10),
+          subscriptionExpiryDate: futureDate,
+          status: 'active',
+          tempPassword: 'PremLogin#2026',
+        },
+        adminActor
+      );
+
+      const proLogin = store2.authenticateHotelOwner(proHotel.loginId, 'ProLogin#2026');
+      expect(proLogin.restaurant.planId).toBe('professional');
+      expect(evaluateHotelOwnerAccess(proLogin.restaurant.status, proLogin.subscription).allowed).toBe(true);
+
+      const premLogin = store2.authenticateHotelOwner(premHotel.loginId, 'PremLogin#2026');
+      expect(premLogin.restaurant.planId).toBe('premium');
+      expect(evaluateHotelOwnerAccess(premLogin.restaurant.status, premLogin.subscription).allowed).toBe(true);
+
+      // 6. Verify App.tsx routing & authReady guards prevent dashboard lockups
+      const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf8');
+      expect(appSrc).toContain('if (!authReady && !isHotelOwnerAuthenticated && !isSuperAdmin)');
+      expect(appSrc).toContain('key="portal-owner-dashboard"');
+      expect(appSrc).toContain("(activeRestaurant.planId || 'starter').toUpperCase()");
+      expect(appSrc).toContain('[initialView, location.pathname]');
+    } finally {
+      try {
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+        if (fs.existsSync(`${tmpFile}.secrets.json`)) fs.unlinkSync(`${tmpFile}.secrets.json`);
+      } catch {
+        // ignore cleanup
+      }
+    }
+  });
+});
+
+// ============================================================================
+// SUITE 21: FINAL ZERO-DEMO PRODUCTION CLEANUP & AUTO-SEED DISABLEMENT
+// ============================================================================
+describe('Suite 21: Final Production Zero-Demo Cleanup & Auto-Seed Disablement', () => {
+  it('disables automatic demo seeding and fallback demo menus across backend and frontend in production', () => {
+    const authSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/contexts/AuthContext.tsx'), 'utf8');
+    const serverSrc = fs.readFileSync(path.resolve(process.cwd(), 'server.ts'), 'utf8');
+    const adminSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/admin/SuperAdminConsole.tsx'),
+      'utf8'
+    );
+    const hotelMgmtSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/admin/HotelManagementPanel.tsx'),
+      'utf8'
+    );
+    const qrMenuSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/customer/CustomerQrMenu.tsx'),
+      'utf8'
+    );
+    const marketingSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/marketing/MarketingSite.tsx'),
+      'utf8'
+    );
+    const seedSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/seedData.ts'), 'utf8');
+
+    // 1. AuthContext NEVER auto-seeds demo hotels on Super Admin login
+    expect(authSrc).not.toContain("doc(db, 'restaurants', 'tenant_spice_courtyard')");
+    expect(authSrc).toContain('isDemoSeedingAllowedClient()');
+
+    // 2. server.ts NEVER runs ensureDemoShowcaseHotel unconditionally in production
+    expect(serverSrc).toContain("if (process.env.ENABLE_DEMO_SEED === 'true' && !isProd)");
+    expect(serverSrc).toContain('tenantStore.ensureDemoShowcaseHotel()');
+
+    // 3. SuperAdminConsole hides Seed button unless dev/demo flag is explicitly enabled
+    //    and provides the verified Firestore backup + full test-hotel cleanup tool
+    expect(adminSrc).toContain('demoSeedingEnabled && (');
+    expect(adminSrc).toContain('cleanupAllExistingFirestoreTestHotels');
+    expect(adminSrc).toContain('exportAllExistingFirestoreHotelBackup');
+
+    // 4. CustomerQrMenu guards hardcoded DEMO_RESTAURANTS fallbacks behind isDemoSeedingAllowedClient()
+    expect(qrMenuSrc).toContain('const demoTokenMatch = isDemoSeedingAllowedClient()');
+    expect(qrMenuSrc).toContain('const demoMatch = isDemoSeedingAllowedClient()');
+
+    // 5. MarketingSite contains no hardcoded links to deleted demo hotel slugs
+    expect(marketingSrc).not.toContain('jk-multiservices-demo');
+
+    // 6. HotelManagementPanel excludes demo tenants & renders required production columns
+    expect(hotelMgmtSrc).toContain('!isApprovedLegacyDemoTenantId(r.tenantId)');
+    expect(hotelMgmtSrc).toContain('Registered:');
+    expect(hotelMgmtSrc).toContain('Hotel / Login ID');
+    expect(hotelMgmtSrc).toContain('Plan, Payment &amp; Expiry');
+    expect(hotelMgmtSrc).not.toContain('Retained Demo');
+
+    // 7. seedData includes full Firestore backup & cleanup helpers while protecting platform collections
+    expect(seedSrc).toContain('export async function exportAllExistingFirestoreHotelBackup');
+    expect(seedSrc).toContain('export async function cleanupAllExistingFirestoreTestHotels');
+    expect(seedSrc).toContain("'tenant_spice_courtyard'");
+    expect(seedSrc).toContain("'tenant_dakshin_filter'");
+    expect(seedSrc).toContain("'tenant_konkan_coast'");
+  });
+
+  it('confirms production server store has zero demo/test hotels while preserving Super Admin and platform config', () => {
+    const prodFile = path.resolve(process.cwd(), 'data', 'dineos-tenants.json');
+    expect(fs.existsSync(prodFile)).toBe(true);
+    const prodData = JSON.parse(fs.readFileSync(prodFile, 'utf8')) as {
+      superAdmin: { email: string; role: string; passwordHash: string };
+      platformPaymentSettings: { upiId: string; isConfigured: boolean };
+      restaurants: Record<string, unknown>;
+      credentials: Record<string, unknown>;
+      subscriptions: Record<string, unknown>;
+      settings: Record<string, unknown>;
+      categories: unknown[];
+      menuItems: unknown[];
+      tables: unknown[];
+      qrTokens: unknown[];
+      orders: unknown[];
+      bills: unknown[];
+      waiterCalls: unknown[];
+      staff: unknown[];
+      reviews: unknown[];
+      payments: unknown[];
+      registrationRequests: unknown[];
+      passwordResetRequests: unknown[];
+      adminNotifications: unknown[];
+      auditLogs: unknown[];
+    };
+
+    // Zero demo/test hotels and zero residual hotel/test data in production server store
+    expect(Object.keys(prodData.restaurants)).toHaveLength(0);
+    expect(Object.keys(prodData.credentials)).toHaveLength(0);
+    expect(Object.keys(prodData.subscriptions)).toHaveLength(0);
+    expect(Object.keys(prodData.settings)).toHaveLength(0);
+    expect(prodData.categories).toHaveLength(0);
+    expect(prodData.menuItems).toHaveLength(0);
+    expect(prodData.tables).toHaveLength(0);
+    expect(prodData.qrTokens).toHaveLength(0);
+    expect(prodData.orders).toHaveLength(0);
+    expect(prodData.bills).toHaveLength(0);
+    expect(prodData.waiterCalls).toHaveLength(0);
+    expect(prodData.staff).toHaveLength(0);
+    expect(prodData.reviews).toHaveLength(0);
+    expect(prodData.payments).toHaveLength(0);
+    expect(prodData.registrationRequests).toHaveLength(0);
+    expect(prodData.passwordResetRequests).toHaveLength(0);
+    expect(prodData.adminNotifications).toHaveLength(0);
+
+    // Super Admin, platform payment settings, and audit logs remain intact
+    expect(prodData.superAdmin).toBeDefined();
+    expect(prodData.superAdmin.role).toBe('super_admin');
+    expect(typeof prodData.superAdmin.email).toBe('string');
+    expect(prodData.superAdmin.email.length).toBeGreaterThan(3);
+    expect(prodData.platformPaymentSettings).toBeDefined();
+    expect(Array.isArray(prodData.auditLogs)).toBe(true);
+    expect(prodData.auditLogs.length).toBeGreaterThan(0);
+  });
+});
+
+
+
 
 
 

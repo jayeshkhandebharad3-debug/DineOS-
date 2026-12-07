@@ -1,9 +1,14 @@
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
+  query,
   serverTimestamp,
   setDoc,
+  where,
   writeBatch,
+  type DocumentReference,
 } from 'firebase/firestore';
 import type {
   MenuCategory,
@@ -45,6 +50,30 @@ export interface DemoRestaurantPreview {
   heroDishImage: string;
   sampleTokenId: string;
   sampleTableNumber: string;
+}
+
+export const APPROVED_LEGACY_DEMO_TENANT_IDS = [
+  'tenant_spice_courtyard',
+  'tenant_dakshin_filter',
+  'tenant_konkan_coast',
+] as const;
+
+export type ApprovedLegacyDemoTenantId = (typeof APPROVED_LEGACY_DEMO_TENANT_IDS)[number];
+
+export function isApprovedLegacyDemoTenantId(tenantId?: string | null): boolean {
+  return Boolean(
+    tenantId &&
+      (APPROVED_LEGACY_DEMO_TENANT_IDS as readonly string[]).includes(String(tenantId).trim())
+  );
+}
+
+/**
+ * Demo hotel seeding is STRICTLY DISABLED in production builds.
+ * It can only run in local development when VITE_ENABLE_DEMO_SEED=true is explicitly configured.
+ */
+export function isDemoSeedingAllowedClient(): boolean {
+  const env = (import.meta as unknown as { env?: Record<string, unknown> }).env;
+  return Boolean(env?.DEV === true && env?.VITE_ENABLE_DEMO_SEED === 'true');
 }
 
 export const DEMO_RESTAURANTS: DemoRestaurantPreview[] = [
@@ -436,6 +465,11 @@ export async function writeAuditLog(params: {
  * Safe and idempotent when executed by a signed-in Super Admin.
  */
 export async function seedDemoEcosystem(actorUid: string, actorEmail: string): Promise<{ seededCount: number }> {
+  if (!isDemoSeedingAllowedClient()) {
+    throw new Error(
+      'Demo hotel seeding is disabled in production. Set VITE_ENABLE_DEMO_SEED=true in development to enable.'
+    );
+  }
   const now = new Date();
   const in30Days = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000).toISOString();
   const in7Days = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
@@ -879,3 +913,312 @@ export async function seedDemoEcosystem(actorUid: string, actorEmail: string): P
     handleFirestoreError(error, OperationType.WRITE, 'seedDemoEcosystem');
   }
 }
+
+const FIRESTORE_DEMO_SUBCOLLECTIONS = [
+  'categories',
+  'menuItems',
+  'tables',
+  'qrTokens',
+  'orders',
+  'orderItems',
+  'waiterCalls',
+  'staff',
+  'reviews',
+  'payments',
+  'subscriptions',
+  'memberships',
+  'supportTickets',
+] as const;
+
+export interface FirestoreDemoBackupSnapshot {
+  generatedAtIso: string;
+  approvedDemoTenantIds: string[];
+  verifiedTenantsFound: Array<{ tenantId: string; name: string; isDemo: boolean }>;
+  totalDocuments: number;
+  documentsByCollection: Record<string, Array<{ id: string; data: Record<string, unknown> }>>;
+}
+
+function serializeFirestoreValue(value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (typeof value === 'object' && value !== null && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
+    return (value as { toDate: () => Date }).toDate().toISOString();
+  }
+  if (Array.isArray(value)) return value.map(serializeFirestoreValue);
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = serializeFirestoreValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+/**
+ * Reads ONLY the 3 explicitly approved isDemo:true Firestore demo tenants and their exclusive sub-records
+ * to produce a verifiable JSON backup prior to cleanup. Never touches genuine customer hotels.
+ */
+export async function exportApprovedFirestoreDemoBackup(): Promise<{
+  backup: FirestoreDemoBackupSnapshot;
+  refsToDelete: DocumentReference[];
+}> {
+  const verifiedTenantsFound: Array<{ tenantId: string; name: string; isDemo: boolean }> = [];
+  const documentsByCollection: Record<string, Array<{ id: string; data: Record<string, unknown> }>> = {};
+  const refsToDelete: DocumentReference[] = [];
+  let totalDocuments = 0;
+
+  const pushDoc = (colName: string, id: string, data: Record<string, unknown>, ref: DocumentReference) => {
+    if (!documentsByCollection[colName]) documentsByCollection[colName] = [];
+    documentsByCollection[colName].push({
+      id,
+      data: serializeFirestoreValue(data) as Record<string, unknown>,
+    });
+    refsToDelete.push(ref);
+    totalDocuments += 1;
+  };
+
+  for (const tenantId of APPROVED_LEGACY_DEMO_TENANT_IDS) {
+    const restRef = doc(db, 'restaurants', tenantId);
+    const restSnap = await getDoc(restRef);
+    if (!restSnap.exists()) continue;
+    const restData = restSnap.data() as Record<string, unknown>;
+
+    // Strict safety check: ONLY allow backup/cleanup if explicitly flagged isDemo === true
+    if (restData.isDemo !== true) continue;
+
+    verifiedTenantsFound.push({
+      tenantId,
+      name: String(restData.name || tenantId),
+      isDemo: true,
+    });
+
+    // Sub-records verified strictly by tenantId == approved demo tenantId
+    for (const colName of FIRESTORE_DEMO_SUBCOLLECTIONS) {
+      const q = query(collection(db, colName), where('tenantId', '==', tenantId));
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const subData = d.data() as Record<string, unknown>;
+        if (subData.tenantId === tenantId) {
+          pushDoc(colName, d.id, subData, d.ref);
+        }
+      }
+    }
+
+    const settingsRef = doc(db, 'restaurantSettings', tenantId);
+    const settingsSnap = await getDoc(settingsRef);
+    if (settingsSnap.exists() && settingsSnap.data()?.tenantId === tenantId) {
+      pushDoc('restaurantSettings', settingsSnap.id, settingsSnap.data() as Record<string, unknown>, settingsRef);
+    }
+
+    pushDoc('restaurants', restSnap.id, restData, restRef);
+  }
+
+  return {
+    backup: {
+      generatedAtIso: new Date().toISOString(),
+      approvedDemoTenantIds: [...APPROVED_LEGACY_DEMO_TENANT_IDS],
+      verifiedTenantsFound,
+      totalDocuments,
+      documentsByCollection,
+    },
+    refsToDelete,
+  };
+}
+
+/**
+ * Safely deletes ONLY the 3 explicitly approved isDemo:true Firestore demo tenants and their exclusive sub-records.
+ * Preserves all genuine customer hotels, subscriptions, payments, orders, and immutable audit logs.
+ */
+export async function cleanupApprovedFirestoreDemoHotels(
+  actorUid: string,
+  actorEmail: string
+): Promise<{
+  deletedTenants: string[];
+  deletedDocumentsCount: number;
+  backup: FirestoreDemoBackupSnapshot;
+}> {
+  try {
+    const { backup, refsToDelete } = await exportApprovedFirestoreDemoBackup();
+    if (backup.verifiedTenantsFound.length === 0 || refsToDelete.length === 0) {
+      return {
+        deletedTenants: [],
+        deletedDocumentsCount: 0,
+        backup,
+      };
+    }
+
+    // Commit deletions in safe chunks (max 400 ops per Firestore writeBatch)
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
+      const chunk = refsToDelete.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    const deletedTenants = backup.verifiedTenantsFound.map((t) => t.tenantId);
+    await writeAuditLog({
+      tenantId: 'platform',
+      ownerUid: actorUid,
+      memberUids: [actorUid],
+      actorUid,
+      actorEmail,
+      actorRole: 'super_admin',
+      action: 'CLEANUP_APPROVED_DEMO_RESTAURANTS',
+      targetCollection: 'restaurants',
+      targetId: deletedTenants.join(','),
+      summary: `Safely removed ${deletedTenants.length} verified isDemo:true demo restaurant(s) (${deletedTenants.join(', ')}) and ${refsToDelete.length} exclusive demo documents after JSON backup.`,
+    });
+
+    return {
+      deletedTenants,
+      deletedDocumentsCount: refsToDelete.length,
+      backup,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'cleanupApprovedFirestoreDemoHotels');
+  }
+}
+
+const FIRESTORE_ALL_HOTEL_BUSINESS_COLLECTIONS = [
+  'categories',
+  'menuItems',
+  'tables',
+  'qrTokens',
+  'orders',
+  'orderItems',
+  'waiterCalls',
+  'staff',
+  'reviews',
+  'payments',
+  'subscriptions',
+  'memberships',
+  'supportTickets',
+  'hotelLoginDirectory',
+  'trialLocks',
+  'restaurantSettings',
+  'restaurants',
+] as const;
+
+export interface FullFirestoreHotelBackupSnapshot {
+  generatedAtIso: string;
+  scope: 'all_existing_hotel_demo_and_test_data';
+  preservedCollections: string[];
+  restaurantsFound: Array<{ tenantId: string; name: string; slug?: string; isDemo?: boolean }>;
+  totalDocuments: number;
+  documentsByCollection: Record<string, Array<{ id: string; data: Record<string, unknown> }>>;
+}
+
+/**
+ * Exports a complete JSON backup of ALL existing hotel/demo/test business documents in Firestore.
+ * NEVER reads or modifies users, admins, plans, platformConfig, or auditLogs.
+ */
+export async function exportAllExistingFirestoreHotelBackup(): Promise<{
+  backup: FullFirestoreHotelBackupSnapshot;
+  refsToDelete: DocumentReference[];
+}> {
+  const restaurantsFound: Array<{ tenantId: string; name: string; slug?: string; isDemo?: boolean }> = [];
+  const documentsByCollection: Record<string, Array<{ id: string; data: Record<string, unknown> }>> = {};
+  const refsToDelete: DocumentReference[] = [];
+  let totalDocuments = 0;
+
+  for (const colName of FIRESTORE_ALL_HOTEL_BUSINESS_COLLECTIONS) {
+    const snap = await getDocs(collection(db, colName));
+    if (snap.empty) continue;
+    documentsByCollection[colName] = [];
+    for (const d of snap.docs) {
+      const docData = d.data() as Record<string, unknown>;
+      documentsByCollection[colName].push({
+        id: d.id,
+        data: serializeFirestoreValue(docData) as Record<string, unknown>,
+      });
+      refsToDelete.push(d.ref);
+      totalDocuments += 1;
+      if (colName === 'restaurants') {
+        restaurantsFound.push({
+          tenantId: String(docData.tenantId || d.id),
+          name: String(docData.name || d.id),
+          slug: typeof docData.slug === 'string' ? docData.slug : undefined,
+          isDemo: docData.isDemo === true,
+        });
+      }
+    }
+  }
+
+  return {
+    backup: {
+      generatedAtIso: new Date().toISOString(),
+      scope: 'all_existing_hotel_demo_and_test_data',
+      preservedCollections: ['users', 'admins', 'plans', 'platformConfig', 'auditLogs'],
+      restaurantsFound,
+      totalDocuments,
+      documentsByCollection,
+    },
+    refsToDelete,
+  };
+}
+
+/**
+ * Authorized final production cleanup: deletes ALL existing demo/test hotel accounts and associated
+ * business sub-records in Firestore while strictly preserving Super Admin accounts (users/admins),
+ * subscription plans (plans), platform payment settings (platformConfig), and immutable auditLogs.
+ */
+export async function cleanupAllExistingFirestoreTestHotels(
+  actorUid: string,
+  actorEmail: string
+): Promise<{
+  deletedRestaurants: Array<{ tenantId: string; name: string }>;
+  deletedDocumentsCount: number;
+  backup: FullFirestoreHotelBackupSnapshot;
+}> {
+  try {
+    const { backup, refsToDelete } = await exportAllExistingFirestoreHotelBackup();
+    if (refsToDelete.length === 0) {
+      return {
+        deletedRestaurants: [],
+        deletedDocumentsCount: 0,
+        backup,
+      };
+    }
+
+    const CHUNK_SIZE = 400;
+    for (let i = 0; i < refsToDelete.length; i += CHUNK_SIZE) {
+      const chunk = refsToDelete.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const ref of chunk) {
+        batch.delete(ref);
+      }
+      await batch.commit();
+    }
+
+    const deletedRestaurants = backup.restaurantsFound.map((r) => ({
+      tenantId: r.tenantId,
+      name: r.name,
+    }));
+
+    await writeAuditLog({
+      tenantId: 'platform',
+      ownerUid: actorUid,
+      memberUids: [actorUid],
+      actorUid,
+      actorEmail,
+      actorRole: 'super_admin',
+      action: 'FINAL_PRODUCTION_FIRESTORE_CLEANUP',
+      targetCollection: 'restaurants',
+      targetId: deletedRestaurants.map((r) => r.tenantId).join(',').slice(0, 128) || 'all_test_data',
+      summary: `Removed ${deletedRestaurants.length} demo/test hotel(s) and ${refsToDelete.length} associated Firestore documents after JSON backup. Preserved Super Admin, plans, payment config, and auditLogs.`,
+    });
+
+    return {
+      deletedRestaurants,
+      deletedDocumentsCount: refsToDelete.length,
+      backup,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'cleanupAllExistingFirestoreTestHotels');
+  }
+}
+
+

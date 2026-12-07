@@ -309,10 +309,6 @@ function pruneIdempotencyCache() {
 }
 
 async function startServer() {
-  // Ensure the showcase demo hotel (/menu/jk-multiservices-demo/qr_jkmultiserv_01_ejo5)
-  // exists on fresh deployments without overwriting any existing restaurant or menu data.
-  tenantStore.ensureDemoShowcaseHotel();
-
   const app = express();
   const distDir = path.resolve(__dirname, 'dist');
   const distIndexHtml = path.join(distDir, 'index.html');
@@ -320,6 +316,12 @@ async function startServer() {
   const isProd =
     process.env.NODE_ENV === 'production' ||
     (hasDistBuild && process.env.NODE_ENV !== 'development');
+
+  // Automatic demo hotel creation is DISABLED in production.
+  // Retained accounts (such as JKDEMO) remain untouched; seeding runs only when explicitly opted in for dev/demo.
+  if (process.env.ENABLE_DEMO_SEED === 'true' && !isProd) {
+    tenantStore.ensureDemoShowcaseHotel();
+  }
   const port =
     isProd && !process.env.NGINX_PORT
       ? Number(process.env.PORT || 3000)

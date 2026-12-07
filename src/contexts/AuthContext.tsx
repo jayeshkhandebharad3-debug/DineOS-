@@ -25,7 +25,7 @@ import {
   handleFirestoreError,
   OperationType,
 } from '../lib/firebase';
-import { seedDemoEcosystem } from '../lib/seedData';
+import { isDemoSeedingAllowedClient, seedDemoEcosystem } from '../lib/seedData';
 import type {
   Membership,
   Restaurant,
@@ -118,6 +118,7 @@ interface AuthContextValue {
   signInHotelOwnerWithLoginId: (loginId: string, password: string) => Promise<HotelSessionInfo>;
   changeHotelOwnerPassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refreshHotelSession: () => Promise<void>;
+  syncHotelSessionWorkspace: (restaurant: Restaurant, subscription: SubscriptionRecord | null) => void;
   logout: () => Promise<void>;
   triggerDemoSeed: () => Promise<{ seededCount: number }>;
   authError: string | null;
@@ -244,14 +245,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         if (isPlatformAdmin) {
           if (active) setActiveViewRole('super_admin');
-          try {
-            const demoCheck = await getDoc(doc(db, 'restaurants', 'tenant_spice_courtyard'));
-            if (!demoCheck.exists()) {
-              await seedDemoEcosystem(firebaseUser.uid, firebaseUser.email || SUPER_ADMIN_EMAIL);
-            }
-          } catch (seedErr) {
-            console.warn('Auto demo seed skipped:', seedErr);
-          }
         }
       } catch (error) {
         if (active) setAuthError(formatFirebaseAuthError(error));
@@ -557,6 +550,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [hotelSessionToken]);
 
+  const syncHotelSessionWorkspace = useCallback(
+    (restaurant: Restaurant, subscription: SubscriptionRecord | null) => {
+      setHotelSessionRestaurant(restaurant);
+      setHotelSessionSubscription(subscription);
+    },
+    []
+  );
+
   const logout = async () => {
     setSuperAdminSessionToken(null);
     setSuperAdminSession(null);
@@ -571,6 +572,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const triggerDemoSeed = async () => {
+    if (!isDemoSeedingAllowedClient()) {
+      throw new Error('Demo restaurant seeding is disabled in production.');
+    }
     if (!firebaseUser) throw new Error('Super Admin Google sign-in required before seeding demo hotels.');
     return seedDemoEcosystem(firebaseUser.uid, firebaseUser.email || '');
   };
@@ -608,6 +612,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     signInHotelOwnerWithLoginId,
     changeHotelOwnerPassword,
     refreshHotelSession,
+    syncHotelSessionWorkspace,
     logout,
     triggerDemoSeed,
     authError,

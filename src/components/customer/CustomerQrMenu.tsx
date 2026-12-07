@@ -60,7 +60,7 @@ import {
 } from '../../lib/domainLogic';
 import { db, handleFirestoreError, OperationType } from '../../lib/firebase';
 import { getTranslations, LOCALE_LABELS } from '../../lib/i18n';
-import { DEMO_RESTAURANTS, getFallbackPublicMenu } from '../../lib/seedData';
+import { DEMO_RESTAURANTS, getFallbackPublicMenu, isDemoSeedingAllowedClient } from '../../lib/seedData';
 import type {
   BillRecord,
   MenuCategory,
@@ -282,12 +282,14 @@ export function CustomerQrMenu({
             resolvedToken = { id: tokenSnap.id, ...data };
             resolvedTenantId = data.tenantId;
           } else {
-            // Check if this is one of the 3 built-in demo restaurant QR tokens before initial seeding
-            const demoTokenMatch = DEMO_RESTAURANTS.find(
-              (d) =>
-                d.sampleTokenId === cleanTokenId &&
-                (!cleanSlug || d.slug === cleanSlug)
-            );
+            // Demo fallback previews are disabled in production (explicit dev/demo flag only)
+            const demoTokenMatch = isDemoSeedingAllowedClient()
+              ? DEMO_RESTAURANTS.find(
+                  (d) =>
+                    d.sampleTokenId === cleanTokenId &&
+                    (!cleanSlug || d.slug === cleanSlug)
+                )
+              : undefined;
             if (demoTokenMatch) {
               const fallback = getFallbackPublicMenu(demoTokenMatch.tenantId);
               if (!active) return;
@@ -394,8 +396,10 @@ export function CustomerQrMenu({
             itemSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MenuItem, 'id'>) }))
           );
         } else if (!cleanTokenId) {
-          // Graceful preview for demo restaurant slugs before Super Admin seeds Firestore
-          const demoMatch = DEMO_RESTAURANTS.find((d) => d.slug === cleanSlug);
+          // Demo fallback previews are disabled in production (explicit dev/demo flag only)
+          const demoMatch = isDemoSeedingAllowedClient()
+            ? DEMO_RESTAURANTS.find((d) => d.slug === cleanSlug)
+            : undefined;
           if (demoMatch) {
             const fallback = getFallbackPublicMenu(demoMatch.tenantId);
             if (!active) return;

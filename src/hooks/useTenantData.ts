@@ -18,6 +18,7 @@ import type {
   OrderRecord,
   PaymentRecord,
   QrToken,
+  Restaurant,
   RestaurantSettings,
   ReviewRecord,
   StaffMember,
@@ -46,7 +47,15 @@ export interface TenantDataState {
 }
 
 export function useTenantData(tenantId: string | null): TenantDataState {
-  const { firebaseUser, isSuperAdmin, hotelSessionToken, isHotelOwnerAuthenticated } = useAuth();
+  const {
+    firebaseUser,
+    isSuperAdmin,
+    hotelSessionToken,
+    hotelSessionSubscription,
+    isHotelOwnerAuthenticated,
+    refreshHotelSession,
+    syncHotelSessionWorkspace,
+  } = useAuth();
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
   const [tables, setTables] = useState<DiningTable[]>([]);
@@ -57,12 +66,20 @@ export function useTenantData(tenantId: string | null): TenantDataState {
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [reviews, setReviews] = useState<ReviewRecord[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
-  const [subscription, setSubscription] = useState<SubscriptionRecord | null>(null);
+  const [subscription, setSubscription] = useState<SubscriptionRecord | null>(
+    () => hotelSessionSubscription
+  );
   const [settings, setSettings] = useState<RestaurantSettings | null>(null);
   const [supportTickets, setSupportTickets] = useState<SupportTicket[]>([]);
   const [loading, setLoading] = useState(true);
 
   const isApiBacked = Boolean(isHotelOwnerAuthenticated && hotelSessionToken);
+
+  useEffect(() => {
+    if (isApiBacked && hotelSessionSubscription) {
+      setSubscription((prev) => prev ?? hotelSessionSubscription);
+    }
+  }, [isApiBacked, hotelSessionSubscription]);
 
   const fetchApiWorkspace = useCallback(
     async (signal?: AbortSignal) => {
@@ -73,8 +90,15 @@ export function useTenantData(tenantId: string | null): TenantDataState {
           cache: 'no-store',
           signal,
         });
-        if (!res.ok || signal?.aborted) return;
+        if (signal?.aborted) return;
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            void refreshHotelSession();
+          }
+          return;
+        }
         const data = (await res.json()) as {
+          restaurant?: Restaurant;
           categories: MenuCategory[];
           menuItems: MenuItem[];
           tables: DiningTable[];
@@ -102,6 +126,9 @@ export function useTenantData(tenantId: string | null): TenantDataState {
         setSubscription(data.subscription || null);
         setSettings(data.settings || null);
         setSupportTickets([]);
+        if (data.restaurant) {
+          syncHotelSessionWorkspace(data.restaurant, data.subscription || null);
+        }
       } catch {
         // Ignore transient network errors, aborts, or server reloads during background polling
       } finally {
@@ -110,7 +137,7 @@ export function useTenantData(tenantId: string | null): TenantDataState {
         }
       }
     },
-    [hotelSessionToken]
+    [hotelSessionToken, refreshHotelSession, syncHotelSessionWorkspace]
   );
 
   // Mode A: Strictly isolated server-backed Hotel Owner session (Login ID + Password)

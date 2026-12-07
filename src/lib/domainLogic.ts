@@ -50,17 +50,29 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
     monthlyPriceInr: 499,
     durationDays: 30,
     isTrial: false,
-    tagline: 'Digital QR menu, live table QR ordering, Kitchen Display System, and essential owner dashboard.',
+    tagline:
+      'Branded QR menu, table ordering, KDS, and Waiter Panel with live Call Waiter alerts & voice announcements.',
     audience: 'For cafes & food outlets',
     maxTables: 15,
     maxStaff: 5,
     maxBranches: 1,
-    features: ['qr_menu', 'qr_ordering', 'kds', 'menu_management', 'table_qr', 'basic_dashboard'],
+    features: [
+      'qr_menu',
+      'qr_ordering',
+      'kds',
+      'waiter_calls',
+      'menu_management',
+      'table_qr',
+      'basic_dashboard',
+    ],
     featureLabels: [
-      'Branded mobile-first QR menu & table ordering',
+      'Branded QR menu & customer table QR ordering',
       'Real-time Kitchen Display System (KDS)',
-      'Menu categories, variants & veg/non-veg tags',
+      'Menu categories & Veg/Non-Veg dietary tags',
       'Up to 15 tables with downloadable QR codes',
+      'Waiter Panel & Customer Call Waiter button',
+      'Real-time waiter notifications & table number voice announcements',
+      'Waiter request status tracking (Pending, Accepted & Completed)',
     ],
     active: true,
   },
@@ -70,7 +82,8 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
     monthlyPriceInr: 999,
     durationDays: 30,
     isTrial: false,
-    tagline: 'Everything in Starter plus live waiter calls, floor table layout management, higher limits, and CSV reports.',
+    tagline:
+      'Everything in Starter plus floor table management, order history, sales charts, CSV exports, and higher limits.',
     audience: 'For growing dine-in restaurants',
     maxTables: 60,
     maxStaff: 25,
@@ -90,7 +103,7 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
       'Everything in Starter',
       'Live table QR ordering & cart checkout',
       'Full-screen Kitchen Display System (KDS)',
-      'Real-time waiter calls & table layout management',
+      'Real-time waiter calls & table management',
       'Order history, sales charts & CSV exports',
     ],
     active: true,
@@ -132,22 +145,60 @@ export const PLAN_DEFINITIONS: Record<string, PlanDefinition> = {
   },
 };
 
-export function getPlanDefinition(planId: PlanId | string | undefined): PlanDefinition {
-  if (planId && PLAN_DEFINITIONS[planId]) {
-    return PLAN_DEFINITIONS[planId];
+export function normalizePlanId(planId?: PlanId | string | null): PlanId {
+  const raw = String(planId ?? '').trim().toLowerCase();
+  if (!raw) return 'starter';
+  if (PLAN_DEFINITIONS[raw]) return raw as PlanId;
+  if (raw === 'starter_499' || raw === 'starter_monthly' || raw === 'starter plan' || raw === 'basic') {
+    return 'starter';
   }
-  return PLAN_DEFINITIONS.starter;
+  if (
+    raw === 'professional_999' ||
+    raw === 'professional_monthly' ||
+    raw === 'professional plan' ||
+    raw === 'pro'
+  ) {
+    return 'professional';
+  }
+  if (
+    raw === 'premium_1999' ||
+    raw === 'premium_monthly' ||
+    raw === 'premium plan' ||
+    raw === 'enterprise'
+  ) {
+    return 'premium';
+  }
+  if (raw === 'trial' || raw === 'free_demo' || raw === 'demo' || raw === 'free_5_day_demo') {
+    return 'free_trial';
+  }
+  return 'starter';
 }
 
-export function hasPlanFeature(planId: PlanId, feature: PlanFeatureKey): boolean {
-  const plan = PLAN_DEFINITIONS[planId] ?? PLAN_DEFINITIONS.starter;
+export function getPlanDefinition(planId: PlanId | string | undefined): PlanDefinition {
+  const normalized = normalizePlanId(planId);
+  return PLAN_DEFINITIONS[normalized] ?? PLAN_DEFINITIONS.starter;
+}
+
+export function hasPlanFeature(planId: PlanId | string | undefined, feature: PlanFeatureKey): boolean {
+  const plan = getPlanDefinition(planId);
   return Boolean(plan && plan.features.includes(feature));
+}
+
+export function parseSubscriptionExpiryMs(expiryDateIso?: string | null): number {
+  if (!expiryDateIso) return Number.NaN;
+  const trimmed = String(expiryDateIso).trim();
+  if (!trimmed) return Number.NaN;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return Date.parse(`${trimmed}T23:59:59.999+05:30`);
+  }
+  return Date.parse(trimmed);
 }
 
 export function isSubscriptionOperational(sub?: Pick<SubscriptionRecord, 'status' | 'expiryDateIso'> | null): boolean {
   if (!sub) return false;
-  if (sub.status !== 'active' && sub.status !== 'trial') return false;
-  const expiryMs = Date.parse(sub.expiryDateIso);
+  const normalizedStatus = String(sub.status || '').trim().toLowerCase();
+  if (normalizedStatus !== 'active' && normalizedStatus !== 'trial') return false;
+  const expiryMs = parseSubscriptionExpiryMs(sub.expiryDateIso);
   if (Number.isNaN(expiryMs)) return false;
   return expiryMs > Date.now();
 }
@@ -371,7 +422,7 @@ export function validateSafeImageDataUrl(
 
 export function calculateRemainingDays(expiryDateIso?: string | null, nowMs: number = Date.now()): number {
   if (!expiryDateIso) return 0;
-  const expiryMs = Date.parse(expiryDateIso);
+  const expiryMs = parseSubscriptionExpiryMs(expiryDateIso);
   if (Number.isNaN(expiryMs) || expiryMs <= nowMs) return 0;
   return Math.ceil((expiryMs - nowMs) / (24 * 60 * 60 * 1000));
 }
@@ -428,7 +479,9 @@ export function evaluateHotelOwnerAccess(
   rejectionReason?: string,
   nowMs: number = Date.now()
 ): HotelOwnerAccessDecision {
-  if (restaurantStatus === 'suspended') {
+  const normalizedRestaurantStatus = String(restaurantStatus || '').trim().toLowerCase();
+
+  if (normalizedRestaurantStatus === 'suspended') {
     return {
       allowed: false,
       reasonCode: 'suspended',
@@ -438,7 +491,7 @@ export function evaluateHotelOwnerAccess(
       canRenew: false,
     };
   }
-  if (restaurantStatus === 'rejected') {
+  if (normalizedRestaurantStatus === 'rejected') {
     return {
       allowed: false,
       reasonCode: 'rejected',
@@ -449,7 +502,7 @@ export function evaluateHotelOwnerAccess(
       canRenew: true,
     };
   }
-  if (restaurantStatus === 'pending_approval') {
+  if (normalizedRestaurantStatus === 'pending_approval') {
     return {
       allowed: false,
       reasonCode: 'pending_approval',
@@ -461,7 +514,8 @@ export function evaluateHotelOwnerAccess(
   }
 
   if (subscription) {
-    if (subscription.status === 'suspended' || subscription.status === 'cancelled') {
+    const normalizedSubStatus = String(subscription.status || '').trim().toLowerCase();
+    if (normalizedSubStatus === 'suspended' || normalizedSubStatus === 'cancelled') {
       return {
         allowed: false,
         reasonCode: 'suspended',
@@ -470,7 +524,7 @@ export function evaluateHotelOwnerAccess(
         canRenew: true,
       };
     }
-    if (subscription.status === 'pending_verification') {
+    if (normalizedSubStatus === 'pending_verification') {
       return {
         allowed: false,
         reasonCode: 'pending_payment',
@@ -480,10 +534,10 @@ export function evaluateHotelOwnerAccess(
         canRenew: false,
       };
     }
-    const expiryMs = Date.parse(subscription.expiryDateIso);
+    const expiryMs = parseSubscriptionExpiryMs(subscription.expiryDateIso);
     if (
-      subscription.status === 'expired' ||
-      subscription.status === 'past_due' ||
+      normalizedSubStatus === 'expired' ||
+      normalizedSubStatus === 'past_due' ||
       (!Number.isNaN(expiryMs) && expiryMs <= nowMs)
     ) {
       return {
@@ -907,8 +961,9 @@ export function calculateActiveMrr(subscriptions: Pick<SubscriptionRecord, 'stat
   const now = Date.now();
   return roundInr(
     subscriptions.reduce((sum, sub) => {
-      const expiryMs = Date.parse(sub.expiryDateIso);
-      if (sub.status === 'active' && !Number.isNaN(expiryMs) && expiryMs > now) {
+      const expiryMs = parseSubscriptionExpiryMs(sub.expiryDateIso);
+      const normalizedStatus = String(sub.status || '').trim().toLowerCase();
+      if (normalizedStatus === 'active' && !Number.isNaN(expiryMs) && expiryMs > now) {
         return sum + Math.max(0, Number(sub.monthlyAmountInr) || 0);
       }
       return sum;

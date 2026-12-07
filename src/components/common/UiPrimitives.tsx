@@ -362,7 +362,7 @@ export function PlanFeatureGate({
 }: {
   planId: PlanId;
   feature: PlanFeatureKey;
-  requiredPlanName: 'Professional' | 'Premium';
+  requiredPlanName: 'Starter' | 'Professional' | 'Premium';
   featureTitle: string;
   onUpgradeClick?: () => void;
   children: React.ReactNode;

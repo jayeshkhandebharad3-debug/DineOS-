@@ -327,7 +327,7 @@ export function WaiterPanel({
     <PlanFeatureGate
       planId={restaurant.planId}
       feature="waiter_calls"
-      requiredPlanName="Professional"
+      requiredPlanName="Starter"
       featureTitle="Waiter Panel & Live Table Calls"
       onUpgradeClick={onUpgradeClick}
     >

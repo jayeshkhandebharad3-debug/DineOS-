@@ -27,7 +27,7 @@ interface MarketingSiteProps {
   onOpenRegisterHotel: () => void;
   onOpenRegistrationStatus: () => void;
   onOpenSuperAdminLogin: () => void;
-  onOpenDemoMenu: (slug: string, tokenId?: string) => void;
+  onOpenDemoMenu?: (slug: string, tokenId?: string) => void;
 }
 
 const CAPABILITIES = [
@@ -95,7 +95,6 @@ export function MarketingSite({
   onOpenRegisterHotel,
   onOpenRegistrationStatus,
   onOpenSuperAdminLogin,
-  onOpenDemoMenu,
 }: MarketingSiteProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -542,21 +541,19 @@ export function MarketingSite({
                   Experience the Guest Journey
                 </p>
                 <h2 className="font-display text-3xl sm:text-4xl font-semibold text-[#FBF7F0]">
-                  Preview a Live DineOS Digital QR Menu
+                  Launch Your Own Live Digital QR Menu
                 </h2>
                 <p className="text-sm sm:text-base text-[#D6C7B2] leading-relaxed">
-                  See how guests browse categories, filter Veg and Non-Veg dishes, customize items, and place table orders directly from their mobile browser with zero login required.
+                  Let guests browse your categories, filter Veg and Non-Veg dishes, customize items, and place table orders directly from their mobile browser with zero app install required.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-4 shrink-0">
                 <button
                   type="button"
-                  onClick={() =>
-                    onOpenDemoMenu('jk-multiservices-demo', 'qr_jkmultiserv_01_ejo5')
-                  }
+                  onClick={onOpenRegisterHotel}
                   className="inline-flex items-center gap-2 px-6 py-3.5 text-sm font-semibold bg-[#C6A15B] text-[#141110] rounded-lg hover:bg-[#D8B774] transition-colors whitespace-nowrap shrink-0"
                 >
-                  <span>Open Live QR Menu</span>
+                  <span>Start 5-Day Free Trial</span>
                   <ArrowUpRight className="w-4 h-4" />
                 </button>
                 <button

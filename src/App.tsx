@@ -452,6 +452,7 @@ function DineOsWorkspace({
     superAdminSession,
     hotelSessionToken,
     hotelSession,
+    hotelSessionSubscription,
     isHotelOwnerAuthenticated,
     restaurants,
     activeTenantId,
@@ -502,12 +503,21 @@ function DineOsWorkspace({
   );
 
   useEffect(() => {
+    const expectedView: AppRoute['view'] =
+      initialView ||
+      (['/dashboard', '/super-admin', '/owner-dashboard'].includes(location.pathname)
+        ? 'dashboard'
+        : 'marketing');
+    setRoute((prev) => (prev.view === expectedView ? prev : { view: expectedView }));
+  }, [initialView, location.pathname]);
+
+  useEffect(() => {
     void testFirestoreConnection();
   }, []);
 
   // Align view role & default section with explicit portal route (/super-admin vs /owner-dashboard)
   useEffect(() => {
-    if (!authReady || !isAnyAuthenticated) return;
+    if ((!authReady && !isHotelOwnerAuthenticated && !isSuperAdmin) || !isAnyAuthenticated) return;
     if (portalMode === 'super_admin' && isSuperAdmin) {
       setActiveViewRole('super_admin');
       setSection('super_admin');
@@ -517,7 +527,7 @@ function DineOsWorkspace({
       }
       setSection((prev) => (prev === 'super_admin' ? 'overview' : prev));
     }
-  }, [portalMode, authReady, isAnyAuthenticated, isSuperAdmin]);
+  }, [portalMode, authReady, isHotelOwnerAuthenticated, isAnyAuthenticated, isSuperAdmin]);
 
   // Automatically pick sensible default dashboard section when view role switches
   useEffect(() => {
@@ -609,8 +619,8 @@ function DineOsWorkspace({
     );
   }
 
-  // Loading auth state
-  if (!authReady) {
+  // Loading auth state (never block server-authenticated Hotel Owner or Super Admin sessions on Firebase authReady)
+  if (!authReady && !isHotelOwnerAuthenticated && !isSuperAdmin) {
     return (
       <div className="min-h-screen bg-[#FBF7F0] flex items-center justify-center p-6">
         <div className="text-center space-y-2">
@@ -780,11 +790,12 @@ function DineOsWorkspace({
       visible: canAccessModule(activeViewRole, 'settings'),
     },
   ];
+  const effectiveOwnerSubscription = tenantData.subscription ?? hotelSessionSubscription;
   const ownerAccessDecision =
-    !isSuperAdmin && activeRestaurant && !tenantData.loading
+    !isSuperAdmin && activeRestaurant && (!tenantData.loading || Boolean(effectiveOwnerSubscription))
       ? evaluateHotelOwnerAccess(
           activeRestaurant.status,
-          tenantData.subscription,
+          effectiveOwnerSubscription,
           activeRestaurant.rejectionReason
         )
       : null;
@@ -1012,7 +1023,7 @@ function DineOsWorkspace({
               {activeRestaurant && section !== 'super_admin' && (
                 <span className="text-xs text-stone-500 hidden sm:inline">
                   {' '}
-                  · {activeRestaurant.planId.toUpperCase()}
+                  · {(activeRestaurant.planId || 'starter').toUpperCase()}
                   {activeRestaurant.loginId ? ` · ${activeRestaurant.loginId}` : ''}
                 </span>
               )}
@@ -1433,18 +1444,30 @@ export default function App() {
             <Route path="/super-admin-recovery" element={<SuperAdminRecoveryPage />} />
             <Route
               path="/super-admin"
-              element={<DineOsWorkspace initialView="dashboard" portalMode="super_admin" />}
+              element={
+                <DineOsWorkspace
+                  key="portal-super-admin"
+                  initialView="dashboard"
+                  portalMode="super_admin"
+                />
+              }
             />
             <Route path="/owner-login" element={<HotelOwnerLoginPage />} />
             <Route
               path="/owner-dashboard"
-              element={<DineOsWorkspace initialView="dashboard" portalMode="hotel_owner" />}
+              element={
+                <DineOsWorkspace
+                  key="portal-owner-dashboard"
+                  initialView="dashboard"
+                  portalMode="hotel_owner"
+                />
+              }
             />
             <Route
               path="/dashboard"
-              element={<DineOsWorkspace initialView="dashboard" />}
+              element={<DineOsWorkspace key="portal-dashboard" initialView="dashboard" />}
             />
-            <Route path="*" element={<DineOsWorkspace />} />
+            <Route path="*" element={<DineOsWorkspace key="portal-marketing" />} />
           </Routes>
         </BrowserRouter>
       </AuthProvider>

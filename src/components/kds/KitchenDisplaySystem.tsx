@@ -296,7 +296,7 @@ export function KitchenDisplaySystem({
     <PlanFeatureGate
       planId={restaurant.planId}
       feature="kds"
-      requiredPlanName="Professional"
+      requiredPlanName="Starter"
       featureTitle="Kitchen Display System (KDS)"
       onUpgradeClick={onUpgradeClick}
     >

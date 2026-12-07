@@ -9,6 +9,9 @@ import {
   DEFAULT_FREE_TRIAL_DAYS,
   generateHotelLoginId,
   getPlanDefinition,
+  hasPlanFeature,
+  normalizePlanId,
+  parseSubscriptionExpiryMs,
   slugifyRestaurantName,
   SUPER_ADMIN_EMAIL,
   validateExternalHttpUrl,
@@ -530,8 +533,15 @@ function createEmptyStore(): PersistedDineOsData {
   };
 }
 
-function normalizeDateToIso(input: string, fallbackDaysOffset = 0): string {
-  const parsed = Date.parse(input);
+function normalizeDateToIso(input: string, fallbackDaysOffset = 0, endOfDayIst = false): string {
+  const trimmed = String(input || '').trim();
+  if (endOfDayIst && /^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const endOfDayMs = Date.parse(`${trimmed}T23:59:59.999+05:30`);
+    if (!Number.isNaN(endOfDayMs)) {
+      return new Date(endOfDayMs).toISOString();
+    }
+  }
+  const parsed = Date.parse(trimmed);
   if (!Number.isNaN(parsed)) {
     return new Date(parsed).toISOString();
   }
@@ -543,6 +553,73 @@ function buildInvoicePrefix(name: string): string {
   return letters || 'DINE';
 }
 
+function resolvePersistedRuntimeSecrets(
+  dataFilePath: string | null,
+  explicitSessionSecret: string,
+  explicitQrSecret: string
+): { sessionSecret: string; qrSecret: string } {
+  if (explicitSessionSecret && explicitQrSecret) {
+    return { sessionSecret: explicitSessionSecret, qrSecret: explicitQrSecret };
+  }
+
+  let persistedSessionSecret = '';
+  let persistedQrSecret = '';
+  const secretsPath = dataFilePath ? `${dataFilePath}.secrets.json` : null;
+
+  if (secretsPath) {
+    try {
+      if (fs.existsSync(secretsPath)) {
+        const raw = fs.readFileSync(secretsPath, 'utf-8');
+        const parsed = JSON.parse(raw) as { sessionSecret?: unknown; qrSecret?: unknown };
+        if (typeof parsed.sessionSecret === 'string' && parsed.sessionSecret.trim().length >= 32) {
+          persistedSessionSecret = parsed.sessionSecret.trim();
+        }
+        if (typeof parsed.qrSecret === 'string' && parsed.qrSecret.trim().length >= 32) {
+          persistedQrSecret = parsed.qrSecret.trim();
+        }
+      }
+    } catch {
+      // Ignore unreadable sidecar secrets file and regenerate cleanly below
+    }
+  }
+
+  const finalSessionSecret =
+    explicitSessionSecret || persistedSessionSecret || crypto.randomBytes(32).toString('hex');
+  const finalQrSecret =
+    explicitQrSecret || persistedQrSecret || crypto.randomBytes(32).toString('hex');
+
+  if (
+    secretsPath &&
+    (finalSessionSecret !== persistedSessionSecret || finalQrSecret !== persistedQrSecret)
+  ) {
+    try {
+      const dir = path.dirname(secretsPath);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const tmpPath = `${secretsPath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(
+        tmpPath,
+        JSON.stringify(
+          {
+            sessionSecret: finalSessionSecret,
+            qrSecret: finalQrSecret,
+            updatedAtIso: new Date().toISOString(),
+          },
+          null,
+          2
+        ),
+        { encoding: 'utf-8', mode: 0o600 }
+      );
+      fs.renameSync(tmpPath, secretsPath);
+    } catch {
+      // Non-fatal on read-only filesystems; in-memory secrets still work for current process
+    }
+  }
+
+  return { sessionSecret: finalSessionSecret, qrSecret: finalQrSecret };
+}
+
 export class DineOsTenantStore {
   private readonly filePath: string | null;
   private readonly sessionSecret: string;
@@ -550,16 +627,21 @@ export class DineOsTenantStore {
   private data: PersistedDineOsData;
 
   constructor(options?: { filePath?: string | null; sessionSecret?: string; qrSecret?: string }) {
+    const envDataFile = (process.env.DINEOS_DATA_FILE || '').trim();
     this.filePath =
       options?.filePath === null
         ? null
-        : options?.filePath || path.resolve(process.cwd(), 'data', 'dineos-tenants.json');
-    this.sessionSecret =
-      (options?.sessionSecret || process.env.DINEOS_SESSION_SECRET || '').trim() ||
-      crypto.randomBytes(32).toString('hex');
-    this.qrSecret =
-      (options?.qrSecret || process.env.QR_SIGNING_SECRET || '').trim() ||
-      crypto.randomBytes(32).toString('hex');
+        : options?.filePath ||
+          (envDataFile
+            ? path.resolve(envDataFile)
+            : path.resolve(process.cwd(), 'data', 'dineos-tenants.json'));
+    const resolvedSecrets = resolvePersistedRuntimeSecrets(
+      this.filePath,
+      (options?.sessionSecret || process.env.DINEOS_SESSION_SECRET || '').trim(),
+      (options?.qrSecret || process.env.QR_SIGNING_SECRET || '').trim()
+    );
+    this.sessionSecret = resolvedSecrets.sessionSecret;
+    this.qrSecret = resolvedSecrets.qrSecret;
     this.data = this.loadFromDisk();
     this.ensureSuperAdminRecord();
   }
@@ -695,13 +777,14 @@ export class DineOsTenantStore {
       if (!hotel || !cred || cred.loginId !== payload.loginId) {
         return { valid: false, reason: 'Hotel account no longer exists or credentials changed.' };
       }
-      if (hotel.status === 'suspended') {
+      const hotelStatus = String(hotel.status || '').trim().toLowerCase();
+      if (hotelStatus === 'suspended') {
         return {
           valid: false,
           reason: 'This hotel account has been suspended by DineOS Super Admin.',
         };
       }
-      if (hotel.status === 'rejected' || hotel.status === 'pending_approval') {
+      if (hotelStatus === 'rejected' || hotelStatus === 'pending_approval') {
         return {
           valid: false,
           reason: 'This hotel account is not active. Contact DineOS Super Admin.',
@@ -820,14 +903,15 @@ export class DineOsTenantStore {
       throw new StoreValidationError('Hotel profile not found. Contact DineOS Super Admin.', 404);
     }
 
-    if (hotel.status === 'suspended') {
+    const hotelStatus = String(hotel.status || '').trim().toLowerCase();
+    if (hotelStatus === 'suspended') {
       throw new StoreValidationError(
         'Your hotel account is currently suspended. Please contact DineOS Super Admin to reactivate access.',
         403
       );
     }
 
-    if (hotel.status === 'pending_approval' || hotel.status === 'rejected') {
+    if (hotelStatus === 'pending_approval' || hotelStatus === 'rejected') {
       throw new StoreValidationError(
         'Your hotel account is inactive. Please contact DineOS Super Admin for activation.',
         403
@@ -871,11 +955,12 @@ export class DineOsTenantStore {
   ): { expired: boolean; remainingDays: number } {
     const sub = this.data.subscriptions[tenantId];
     if (!sub) return { expired: false, remainingDays: 0 };
-    const expiryMs = Date.parse(sub.expiryDateIso);
+    const subStatus = String(sub.status || '').trim().toLowerCase();
+    const expiryMs = parseSubscriptionExpiryMs(sub.expiryDateIso);
     const remainingDays = calculateRemainingDays(sub.expiryDateIso, nowMs);
 
     if (
-      (sub.status === 'trial' || sub.status === 'active') &&
+      (subStatus === 'trial' || subStatus === 'active') &&
       !Number.isNaN(expiryMs) &&
       expiryMs <= nowMs
     ) {
@@ -884,7 +969,7 @@ export class DineOsTenantStore {
       this.saveToDisk();
       return { expired: true, remainingDays: 0 };
     }
-    return { expired: sub.status === 'expired', remainingDays };
+    return { expired: subStatus === 'expired', remainingDays };
   }
 
   public assertOperationalSubscription(tenantId: string, nowMs: number = Date.now()): void {
@@ -892,7 +977,12 @@ export class DineOsTenantStore {
     if (!restaurant) {
       throw new StoreValidationError('Hotel workspace not found.', 404);
     }
-    if (restaurant.status === 'suspended' || restaurant.status === 'rejected' || restaurant.status === 'pending_approval') {
+    const restaurantStatus = String(restaurant.status || '').trim().toLowerCase();
+    if (
+      restaurantStatus === 'suspended' ||
+      restaurantStatus === 'rejected' ||
+      restaurantStatus === 'pending_approval'
+    ) {
       throw new StoreValidationError(
         'Your hotel account is not active. Please contact DineOS Super Admin or complete verification.',
         403
@@ -900,7 +990,8 @@ export class DineOsTenantStore {
     }
     const check = this.syncSubscriptionExpiry(tenantId, nowMs);
     const sub = this.data.subscriptions[tenantId];
-    if (sub?.status === 'pending_verification') {
+    const subStatus = String(sub?.status || '').trim().toLowerCase();
+    if (subStatus === 'pending_verification') {
       throw new StoreValidationError(
         'Your subscription payment is pending Super Admin verification. Access unlocks once approved.',
         403
@@ -908,9 +999,9 @@ export class DineOsTenantStore {
     }
     if (
       check.expired ||
-      sub?.status === 'past_due' ||
-      sub?.status === 'suspended' ||
-      sub?.status === 'cancelled'
+      subStatus === 'past_due' ||
+      subStatus === 'suspended' ||
+      subStatus === 'cancelled'
     ) {
       throw new StoreValidationError(
         'Your Subscription Has Expired. Please Renew Your Subscription to Continue.',
@@ -1054,7 +1145,8 @@ export class DineOsTenantStore {
     const startDateIso = normalizeDateToIso(input.subscriptionStartDate, 0);
     const expiryDateIso = normalizeDateToIso(
       input.subscriptionExpiryDate,
-      plan.durationDays || 30
+      plan.durationDays || 30,
+      true
     );
     const status: RestaurantStatus = input.status || 'active';
 
@@ -1464,7 +1556,7 @@ export class DineOsTenantStore {
       hotel.gstin = patch.gstin.trim().toUpperCase().slice(0, 20) || undefined;
     }
     if (patch.status) hotel.status = patch.status;
-    if (patch.planId) hotel.planId = patch.planId;
+    if (patch.planId) hotel.planId = normalizePlanId(patch.planId);
     hotel.updatedAt = nowIso;
 
     const cred = this.data.credentials[tenantId];
@@ -1487,7 +1579,7 @@ export class DineOsTenantStore {
         sub.startDateIso = normalizeDateToIso(patch.subscriptionStartDate, 0);
       }
       if (patch.subscriptionExpiryDate) {
-        sub.expiryDateIso = normalizeDateToIso(patch.subscriptionExpiryDate, 30);
+        sub.expiryDateIso = normalizeDateToIso(patch.subscriptionExpiryDate, 30, true);
       }
       if (patch.status === 'suspended') {
         sub.status = 'suspended';
@@ -1495,6 +1587,15 @@ export class DineOsTenantStore {
         sub.status = 'active';
       } else if (patch.status === 'trial') {
         sub.status = 'trial';
+      } else if (
+        patch.subscriptionExpiryDate &&
+        (sub.status === 'expired' || sub.status === 'past_due') &&
+        (hotel.status === 'active' || hotel.status === 'trial')
+      ) {
+        const newExpiryMs = parseSubscriptionExpiryMs(sub.expiryDateIso);
+        if (!Number.isNaN(newExpiryMs) && newExpiryMs > Date.now()) {
+          sub.status = hotel.status === 'trial' ? 'trial' : 'active';
+        }
       }
       sub.updatedAt = nowIso;
     }
@@ -2556,6 +2657,15 @@ export class DineOsTenantStore {
     status: WaiterCallStatus
   ): WaiterCall {
     this.assertOperationalSubscription(authenticatedTenantId);
+    const restaurant = this.data.restaurants[authenticatedTenantId];
+    const sub = this.data.subscriptions[authenticatedTenantId];
+    const effectivePlanId = (sub?.planId || restaurant?.planId || 'starter') as PlanId;
+    if (!hasPlanFeature(effectivePlanId, 'waiter_calls')) {
+      throw new StoreValidationError(
+        'Waiter Panel & Live Table Calls requires the Starter plan or higher.',
+        403
+      );
+    }
     const call = this.data.waiterCalls.find((w) => w.id === callId);
     if (!call) throw new StoreValidationError('Waiter call not found.', 404);
     if (call.tenantId !== authenticatedTenantId) throw new CrossTenantAccessError();
@@ -3320,6 +3430,14 @@ export class DineOsTenantStore {
       throw new StoreValidationError('Restaurant is not accepting table requests right now.', 403);
     }
     this.assertOperationalSubscription(restaurant.tenantId);
+    const activeSub = this.data.subscriptions[restaurant.tenantId];
+    const effectivePlanId = (activeSub?.planId || restaurant.planId || 'starter') as PlanId;
+    if (!hasPlanFeature(effectivePlanId, 'waiter_calls')) {
+      throw new StoreValidationError(
+        'Live Call Waiter requests require the Starter plan or higher.',
+        403
+      );
+    }
 
     const safeReason: WaiterCallReason = input.reason || 'Call Waiter';
     // Prevent rapid spam taps for the same table & reason within 25 seconds

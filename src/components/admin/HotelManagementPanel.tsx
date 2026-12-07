@@ -20,12 +20,14 @@ import {
   formatInr,
   formatIstDate,
   generateHotelLoginId,
+  parseSubscriptionExpiryMs,
   PLAN_DEFINITIONS,
 } from '../../lib/domainLogic';
 import {
   FOOD_TYPE_OPTIONS,
   formatRestaurantFoodTypeLabel,
 } from '../../lib/indianMenuLibrary';
+import { isApprovedLegacyDemoTenantId } from '../../lib/seedData';
 import type {
   BusinessType,
   DiningTable,
@@ -249,10 +251,12 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
     window.setTimeout(() => setCopiedId(null), 2000);
   };
 
-  // Detect existing Firestore hotels not yet assigned a Login ID in the isolated backend registry
+  // Detect genuine existing Firestore hotels not yet assigned a Login ID (strictly excluding auto-seeded demo records)
   const unmigratedLegacyHotels = useMemo(() => {
     const managedIds = new Set((overview?.hotels || []).map((h) => h.hotel.tenantId));
-    return legacyFirestoreHotels.filter((r) => !managedIds.has(r.tenantId));
+    return legacyFirestoreHotels.filter(
+      (r) => !managedIds.has(r.tenantId) && r.isDemo !== true && !isApprovedLegacyDemoTenantId(r.tenantId)
+    );
   }, [overview, legacyFirestoreHotels]);
 
   const filteredHotels = useMemo(() => {
@@ -261,7 +265,9 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
     return (overview?.hotels || []).filter((row) => {
       const isSubExpired =
         row.subscription?.status === 'expired' ||
-        (row.subscription?.expiryDateIso ? Date.parse(row.subscription.expiryDateIso) <= now : false);
+        (row.subscription?.expiryDateIso
+          ? parseSubscriptionExpiryMs(row.subscription.expiryDateIso) <= now
+          : false);
       if (statusFilter === 'expired') {
         if (!isSubExpired) return false;
       } else if (statusFilter !== 'all' && row.hotel.status !== statusFilter) {
@@ -852,11 +858,11 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
           <table className="w-full text-left text-xs">
             <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
               <tr>
-                <th className="py-3 px-4 font-semibold">Hotel &amp; Owner</th>
-                <th className="py-3 px-4 font-semibold">Unique Login ID</th>
-                <th className="py-3 px-4 font-semibold">Subscription</th>
+                <th className="py-3 px-4 font-semibold">Hotel &amp; Registration</th>
+                <th className="py-3 px-4 font-semibold">Hotel / Login ID</th>
+                <th className="py-3 px-4 font-semibold">Plan, Payment &amp; Expiry</th>
                 <th className="py-3 px-4 font-semibold">Performance</th>
-                <th className="py-3 px-4 font-semibold">Status</th>
+                <th className="py-3 px-4 font-semibold">Account Status</th>
                 <th className="py-3 px-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
@@ -874,13 +880,25 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
                   </td>
                 </tr>
               ) : (
-                filteredHotels.map((row) => (
+                filteredHotels.map((row) => {
+                  const registrationDate = row.hotel.createdAt || row.hotel.approvedAtIso;
+                  const paymentStatusLabel = row.latestSubscriptionPaymentStatus
+                    ? row.latestSubscriptionPaymentStatus.replace(/_/g, ' ')
+                    : row.subscription?.isTrial || row.subscription?.status === 'trial'
+                    ? 'Free Trial'
+                    : row.subscription?.status === 'pending_verification'
+                    ? 'Pending Verification'
+                    : 'Manual / Active';
+                  return (
                   <tr key={row.hotel.tenantId} className="hover:bg-stone-50/70">
                     <td className="py-3.5 px-4">
                       <p className="font-semibold text-[#1C1715] text-sm">{row.hotel.name}</p>
                       <p className="text-stone-500">
                         {row.hotel.ownerName || 'Owner'} · {row.hotel.city} ·{' '}
                         {formatRestaurantFoodTypeLabel(row.hotel.foodType)} · {row.hotel.phone}
+                      </p>
+                      <p className="text-[11px] font-mono text-stone-500 mt-0.5">
+                        Registered: {registrationDate ? formatIstDate(registrationDate) : 'N/A'}
                       </p>
                     </td>
                     <td className="py-3.5 px-4">
@@ -905,6 +923,9 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
                       ) : (
                         <span className="text-stone-400">Not assigned</span>
                       )}
+                      <p className="text-[10.5px] font-mono text-stone-400 mt-0.5 truncate max-w-[190px]" title={row.hotel.tenantId}>
+                        ID: {row.hotel.tenantId}
+                      </p>
                       {row.mustChangePassword && (
                         <p className="text-[11px] text-amber-700 mt-0.5">Temp password active</p>
                       )}
@@ -923,7 +944,7 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
                         className={`font-mono text-[11px] ${
                           row.subscription?.status === 'expired' ||
                           (row.subscription?.expiryDateIso &&
-                            Date.parse(row.subscription.expiryDateIso) <= Date.now())
+                            parseSubscriptionExpiryMs(row.subscription.expiryDateIso) <= Date.now())
                             ? 'text-red-700 font-semibold'
                             : 'text-stone-500'
                         }`}
@@ -933,14 +954,10 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
                           ? formatIstDate(row.subscription.expiryDateIso)
                           : 'N/A'}
                       </p>
-                      {row.latestSubscriptionPaymentStatus && (
-                        <p className="text-[11px] text-stone-600 mt-0.5">
-                          Payment:{' '}
-                          <span className="font-semibold capitalize">
-                            {row.latestSubscriptionPaymentStatus.replace(/_/g, ' ')}
-                          </span>
-                        </p>
-                      )}
+                      <p className="text-[11px] text-stone-600 mt-0.5">
+                        Payment:{' '}
+                        <span className="font-semibold capitalize">{paymentStatusLabel}</span>
+                      </p>
                       {row.renewalHistory && row.renewalHistory.length > 0 && (
                         <div className="mt-1">
                           <button
@@ -1068,7 +1085,8 @@ export function HotelManagementPanel({ legacyFirestoreHotels }: HotelManagementP
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>

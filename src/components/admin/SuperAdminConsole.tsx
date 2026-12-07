@@ -47,7 +47,12 @@ import {
   uploadPlatformQrImage,
   validateScreenshotFile,
 } from '../../lib/paymentQrStorage';
-import { writeAuditLog } from '../../lib/seedData';
+import {
+  cleanupAllExistingFirestoreTestHotels,
+  exportAllExistingFirestoreHotelBackup,
+  isDemoSeedingAllowedClient,
+  writeAuditLog,
+} from '../../lib/seedData';
 import type {
   AuditLogRecord,
   BusinessType,
@@ -136,7 +141,15 @@ export function SuperAdminConsole({
   const [plans, setPlans] = useState<FirestorePlanDoc[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [seeding, setSeeding] = useState(false);
+  const [cleaningDemos, setCleaningDemos] = useState(false);
+  const [confirmFirestorePurge, setConfirmFirestorePurge] = useState(false);
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const demoSeedingEnabled = isDemoSeedingAllowedClient();
+  const hasRemainingFirestoreTestData =
+    restaurants.length > 0 ||
+    subscriptions.length > 0 ||
+    payments.length > 0 ||
+    tickets.length > 0;
   const [ticketReplies, setTicketReplies] = useState<Record<string, string>>({});
 
   // Subscription filter
@@ -1224,6 +1237,13 @@ export function SuperAdminConsole({
   };
 
   const handleSeedDemos = async () => {
+    if (!demoSeedingEnabled) {
+      setBanner({
+        type: 'error',
+        text: 'Demo restaurant seeding is disabled in production.',
+      });
+      return;
+    }
     setSeeding(true);
     setBanner(null);
     try {
@@ -1245,6 +1265,66 @@ export function SuperAdminConsole({
     }
   };
 
+  const handleBackupAndRemoveAllFirestoreTestHotels = async () => {
+    if (!firebaseUser) {
+      setBanner({
+        type: 'error',
+        text: 'Sign in with Super Admin Google Auth to back up and remove remaining Firestore test/demo hotels.',
+      });
+      return;
+    }
+    if (!confirmFirestorePurge) {
+      setBanner({
+        type: 'error',
+        text: 'Please tick the confirmation box before downloading the backup and removing Firestore test data.',
+      });
+      return;
+    }
+    setCleaningDemos(true);
+    setBanner(null);
+    try {
+      // 1. Export & download complete JSON backup of ALL Firestore hotel/test collections BEFORE deleting
+      const { backup } = await exportAllExistingFirestoreHotelBackup();
+      if (backup.totalDocuments === 0) {
+        setBanner({
+          type: 'success',
+          text: 'Firestore is already clean — zero hotel or demo documents remain.',
+        });
+        setConfirmFirestorePurge(false);
+        return;
+      }
+
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `dineos-firestore-final-prod-backup-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      // 2. Delete ALL existing demo/test hotel records while preserving Super Admin, Plans, Payment Config & Audit Logs
+      const result = await cleanupAllExistingFirestoreTestHotels(
+        firebaseUser.uid,
+        firebaseUser.email || ''
+      );
+      setConfirmFirestorePurge(false);
+      setHotelRefreshKey((k) => k + 1);
+      setBanner({
+        type: 'success',
+        text: `JSON backup downloaded and removed ${result.deletedRestaurants.length} demo/test hotel(s) (${result.deletedDocumentsCount} total Firestore documents). Super Admin, plans, and payment settings remain untouched.`,
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to clean up Firestore demo/test hotels.',
+      });
+    } finally {
+      setCleaningDemos(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header Row */}
@@ -1258,15 +1338,17 @@ export function SuperAdminConsole({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            disabled={seeding}
-            onClick={handleSeedDemos}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border border-slate-300 bg-white text-slate-800 rounded-lg hover:bg-slate-50 whitespace-nowrap disabled:opacity-60"
-          >
-            <Database className="w-3.5 h-3.5 text-[#6B1D2A]" />
-            {seeding ? 'Seeding...' : 'Seed 3 Demo Restaurants'}
-          </button>
+          {demoSeedingEnabled && (
+            <button
+              type="button"
+              disabled={seeding}
+              onClick={handleSeedDemos}
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold border border-slate-300 bg-white text-slate-800 rounded-lg hover:bg-slate-50 whitespace-nowrap disabled:opacity-60"
+            >
+              <Database className="w-3.5 h-3.5 text-[#6B1D2A]" />
+              {seeding ? 'Seeding...' : 'Seed 3 Demo Restaurants (Dev)'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setActiveTab('hotel_management')}
@@ -1277,6 +1359,50 @@ export function SuperAdminConsole({
           </button>
         </div>
       </div>
+
+      {/* Authorized Final Production Cleanup Banner for Remaining Firestore Demo/Test Hotels */}
+      {hasRemainingFirestoreTestData && firebaseUser && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-900">
+                Remaining Firestore Test / Demo Hotel Data Detected ({restaurants.length} hotel(s) · {subscriptions.length} subscription(s) · {payments.length} payment(s))
+              </p>
+              {restaurants.length > 0 && (
+                <p className="text-xs text-amber-950">
+                  Existing Firestore hotels:{' '}
+                  <span className="font-semibold">
+                    {restaurants.map((h) => `${h.name} (${h.tenantId})`).join(', ')}
+                  </span>
+                </p>
+              )}
+              <p className="text-xs text-amber-900">
+                This action automatically downloads a full JSON backup first, then deletes all existing Firestore hotel/demo/test records (menus, tables, QR codes, orders, subscriptions, payments, staff, tickets) while preserving Super Admin, subscription plans, platform payment settings, and audit logs.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={cleaningDemos || !confirmFirestorePurge}
+              onClick={() => void handleBackupAndRemoveAllFirestoreTestHotels()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold bg-[#6B1D2A] text-white rounded-lg hover:bg-[#521520] whitespace-nowrap disabled:opacity-50 shrink-0"
+            >
+              <Database className="w-3.5 h-3.5" />
+              {cleaningDemos ? 'Backing Up & Clearing...' : 'Backup & Remove All Firestore Test Data'}
+            </button>
+          </div>
+          <label className="flex items-start gap-2 text-xs text-amber-950 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={confirmFirestorePurge}
+              onChange={(e) => setConfirmFirestorePurge(e.target.checked)}
+              className="mt-0.5 rounded border-amber-400 text-[#6B1D2A] focus:ring-[#6B1D2A]"
+            />
+            <span>
+              I confirm there are zero genuine customer hotels in Firestore and approve downloading the JSON backup and removing all listed test/demo hotel data.
+            </span>
+          </label>
+        </div>
+      )}
 
       {banner && (
         <div
@@ -1449,7 +1575,7 @@ export function SuperAdminConsole({
                 {restaurants.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="py-10 text-center text-slate-500">
-                      No registered hotels yet. Click “Seed 3 Demo Restaurants” or “Add Hotel”.
+                      No registered Firestore hotels found. Provision new hotels via Hotel Management.
                     </td>
                   </tr>
                 ) : (

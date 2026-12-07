@@ -1,0 +1,40 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'jayeshkhandebharad3@gmail.com';
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(png|jpeg|jpg|webp)');
+    }
+
+    // Default deny everything
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Hotel owner subscription payment screenshots — scoped to ownerUid & readable only by owner or Super Admin
+    match /payment-screenshots/{tenantId}/{ownerUid}/{fileName} {
+      allow read: if isVerifiedUser() && (request.auth.uid == ownerUid || isSuperAdmin());
+      allow create, update: if isVerifiedUser() &&
+        (request.auth.uid == ownerUid || isSuperAdmin()) &&
+        isValidImageUpload();
+      allow delete: if isSuperAdmin();
+    }
+
+    // Platform owner payment gateway QR image — public read for checkout, Super Admin write only
+    match /platform-qr/{fileName} {
+      allow read: if true;
+      allow create, update: if isSuperAdmin() && isValidImageUpload();
+      allow delete: if isSuperAdmin();
+    }
+  }
+}

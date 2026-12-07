@@ -1,0 +1,1073 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // GLOBAL SAFETY NET (Default Deny All)
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // HARDENED GLOBAL PRIMITIVES
+    // =========================================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 2 && slug.size() <= 80 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    function isValidPlanId(planId) {
+      return planId is string && planId.size() >= 2 && planId.size() <= 40 && planId.matches('^[a-z0-9_\\-]+$');
+    }
+
+    function isValidLoginId(loginId) {
+      return loginId is string && loginId.size() >= 4 && loginId.size() <= 32 && loginId.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidUidList(uids) {
+      return uids is list && uids.size() >= 1 && uids.size() <= 50 && uids[0] is string;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'jayeshkhandebharad3@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function membershipDoc(tenantId) {
+      return get(/databases/$(database)/documents/memberships/$(tenantId + '_' + request.auth.uid));
+    }
+
+    function hasActiveMembership(tenantId) {
+      return isVerifiedUser() &&
+        exists(/databases/$(database)/documents/memberships/$(tenantId + '_' + request.auth.uid)) &&
+        membershipDoc(tenantId).data.status == 'active';
+    }
+
+    function hasTenantRole(tenantId, allowedRoles) {
+      return hasActiveMembership(tenantId) &&
+        membershipDoc(tenantId).data.role in allowedRoles;
+    }
+
+    function isTenantOwnerOrManager(tenantId) {
+      return isSuperAdmin() || hasTenantRole(tenantId, ['owner', 'hotel_owner', 'manager']);
+    }
+
+    function isTenantStaff(tenantId) {
+      return isSuperAdmin() || hasTenantRole(tenantId, ['owner', 'hotel_owner', 'manager', 'waiter', 'kitchen', 'kitchen_staff']);
+    }
+
+    function isTenantMemberOnResource() {
+      return isSuperAdmin() || (
+        isVerifiedUser() && (
+          existing().ownerUid == request.auth.uid ||
+          request.auth.uid in existing().memberUids
+        )
+      );
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (Anti-Update-Gap Schema Enforcement)
+    // =========================================================================
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'locale', 'primaryRole', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'phone', 'loginId', 'hotelName', 'mobileVerified', 'trialUsed', 'locale', 'primaryRole', 'defaultTenantId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('loginId' in data) || (data.loginId is string && data.loginId.size() <= 32)) &&
+        (!('hotelName' in data) || (data.hotelName is string && data.hotelName.size() <= 120)) &&
+        (!('mobileVerified' in data) || data.mobileVerified is bool) &&
+        (!('trialUsed' in data) || data.trialUsed is bool) &&
+        data.locale in ['en', 'mr', 'hi'] &&
+        data.primaryRole in ['super_admin', 'owner', 'hotel_owner', 'manager', 'waiter', 'kitchen', 'kitchen_staff', 'customer'] &&
+        (!('defaultTenantId' in data) || (data.defaultTenantId is string && data.defaultTenantId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['uid', 'email', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'active', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlan(data) {
+      return data.keys().hasAll(['id', 'name', 'monthlyPriceInr', 'tagline', 'maxTables', 'maxStaff', 'maxBranches', 'features', 'active', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'monthlyPriceInr', 'durationDays', 'isTrial', 'tagline', 'maxTables', 'maxStaff', 'maxBranches', 'features', 'active', 'updatedAt']) &&
+        isValidPlanId(data.id) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+        data.monthlyPriceInr is number && data.monthlyPriceInr >= 0 && data.monthlyPriceInr <= 500000 &&
+        (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 3650)) &&
+        (!('isTrial' in data) || data.isTrial is bool) &&
+        data.tagline is string && data.tagline.size() <= 200 &&
+        data.maxTables is number && data.maxTables >= 1 && data.maxTables <= 1000 &&
+        data.maxStaff is number && data.maxStaff >= 1 && data.maxStaff <= 500 &&
+        data.maxBranches is number && data.maxBranches >= 1 && data.maxBranches <= 100 &&
+        data.features is list && data.features.size() >= 1 && data.features.size() <= 20 && data.features[0] is string &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRestaurant(data) {
+      return data.keys().hasAll(['tenantId', 'name', 'slug', 'businessType', 'address', 'city', 'phone', 'openingHours', 'currency', 'timezone', 'status', 'planId', 'ownerUid', 'memberUids', 'cgstPct', 'sgstPct', 'serviceChargePct', 'wifiEnabled', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'name', 'slug', 'businessType', 'logoUrl', 'address', 'city', 'phone', 'email', 'ownerName', 'loginId', 'mobileVerified', 'emailVerified', 'trialUsed', 'approvedAtIso', 'rejectionReason', 'gstin', 'openingHours', 'currency', 'timezone', 'status', 'planId', 'ownerUid', 'memberUids', 'cgstPct', 'sgstPct', 'serviceChargePct', 'wifiEnabled', 'wifiSsid', 'wifiPassword', 'googleReviewUrl', 'isDemo', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        isValidSlug(data.slug) &&
+        data.businessType in ['Restaurant', 'Cafe', 'Hotel', 'Food Outlet', 'Cloud Kitchen', 'QSR'] &&
+        (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 500)) &&
+        data.address is string && data.address.size() >= 3 && data.address.size() <= 240 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
+        (!('loginId' in data) || isValidLoginId(data.loginId)) &&
+        (!('mobileVerified' in data) || data.mobileVerified is bool) &&
+        (!('emailVerified' in data) || data.emailVerified is bool) &&
+        (!('trialUsed' in data) || data.trialUsed is bool) &&
+        (!('approvedAtIso' in data) || (data.approvedAtIso is string && data.approvedAtIso.size() <= 40)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 20)) &&
+        data.openingHours is string && data.openingHours.size() >= 3 && data.openingHours.size() <= 120 &&
+        data.currency == 'INR' &&
+        data.timezone == 'Asia/Kolkata' &&
+        data.status in ['active', 'suspended', 'trial', 'pending_approval', 'rejected'] &&
+        isValidPlanId(data.planId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        data.cgstPct is number && data.cgstPct >= 0 && data.cgstPct <= 18 &&
+        data.sgstPct is number && data.sgstPct >= 0 && data.sgstPct <= 18 &&
+        data.serviceChargePct is number && data.serviceChargePct >= 0 && data.serviceChargePct <= 20 &&
+        data.wifiEnabled is bool &&
+        (!('wifiSsid' in data) || (data.wifiSsid is string && data.wifiSsid.size() <= 80)) &&
+        (!('wifiPassword' in data) || (data.wifiPassword is string && data.wifiPassword.size() <= 80)) &&
+        (!('googleReviewUrl' in data) || (data.googleReviewUrl is string && data.googleReviewUrl.size() <= 300)) &&
+        (!('isDemo' in data) || data.isDemo is bool) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRestaurantSettings(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'invoicePrefix', 'cgstPct', 'sgstPct', 'serviceChargePct', 'autoAcceptOrders', 'allowWaiterCalls', 'wifiEnabled', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'gstin', 'invoicePrefix', 'cgstPct', 'sgstPct', 'serviceChargePct', 'upiId', 'autoAcceptOrders', 'allowWaiterCalls', 'wifiEnabled', 'wifiSsid', 'wifiPassword', 'googleReviewUrl', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        (!('gstin' in data) || (data.gstin is string && data.gstin.size() <= 20)) &&
+        data.invoicePrefix is string && data.invoicePrefix.size() >= 1 && data.invoicePrefix.size() <= 16 &&
+        data.cgstPct is number && data.cgstPct >= 0 && data.cgstPct <= 18 &&
+        data.sgstPct is number && data.sgstPct >= 0 && data.sgstPct <= 18 &&
+        data.serviceChargePct is number && data.serviceChargePct >= 0 && data.serviceChargePct <= 20 &&
+        (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 100)) &&
+        data.autoAcceptOrders is bool &&
+        data.allowWaiterCalls is bool &&
+        data.wifiEnabled is bool &&
+        (!('wifiSsid' in data) || (data.wifiSsid is string && data.wifiSsid.size() <= 80)) &&
+        (!('wifiPassword' in data) || (data.wifiPassword is string && data.wifiPassword.size() <= 80)) &&
+        (!('googleReviewUrl' in data) || (data.googleReviewUrl is string && data.googleReviewUrl.size() <= 300)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMembership(data) {
+      return data.keys().hasAll(['tenantId', 'uid', 'ownerUid', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'uid', 'ownerUid', 'role', 'status', 'assignedTableIds', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.uid) &&
+        isValidId(data.ownerUid) &&
+        data.role in ['owner', 'hotel_owner', 'manager', 'waiter', 'kitchen', 'kitchen_staff'] &&
+        data.status in ['active', 'revoked'] &&
+        (!('assignedTableIds' in data) || (data.assignedTableIds is list && data.assignedTableIds.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'planId', 'monthlyAmountInr', 'status', 'startDateIso', 'expiryDateIso', 'renewalStatus', 'gatewayProvider', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'planId', 'planName', 'monthlyAmountInr', 'durationDays', 'isTrial', 'status', 'startDateIso', 'expiryDateIso', 'renewalStatus', 'gatewayProvider', 'approvedAtIso', 'approvedByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        isValidPlanId(data.planId) &&
+        (!('planName' in data) || (data.planName is string && data.planName.size() <= 80)) &&
+        data.monthlyAmountInr is number && data.monthlyAmountInr >= 0 && data.monthlyAmountInr <= 500000 &&
+        (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 3650)) &&
+        (!('isTrial' in data) || data.isTrial is bool) &&
+        data.status in ['trial', 'active', 'pending_verification', 'past_due', 'expired', 'suspended', 'cancelled'] &&
+        data.startDateIso is string && data.startDateIso.size() >= 8 && data.startDateIso.size() <= 40 &&
+        data.expiryDateIso is string && data.expiryDateIso.size() >= 8 && data.expiryDateIso.size() <= 40 &&
+        data.renewalStatus in ['auto', 'manual', 'pending_verification', 'expired'] &&
+        data.gatewayProvider in ['manual', 'cashfree'] &&
+        (!('approvedAtIso' in data) || (data.approvedAtIso is string && data.approvedAtIso.size() <= 40)) &&
+        (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'paymentType', 'referenceId', 'amountInr', 'method', 'gatewayProvider', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'paymentType', 'referenceId', 'planId', 'planName', 'hotelName', 'durationDays', 'amountInr', 'method', 'gatewayProvider', 'gatewayReference', 'screenshotUrl', 'screenshotPath', 'status', 'verifiedByUid', 'approvedAtIso', 'rejectionReason', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        data.paymentType in ['subscription', 'order'] &&
+        data.referenceId is string && data.referenceId.size() >= 1 && data.referenceId.size() <= 128 &&
+        (!('planId' in data) || (data.planId is string && data.planId.size() <= 40)) &&
+        (!('planName' in data) || (data.planName is string && data.planName.size() <= 80)) &&
+        (!('hotelName' in data) || (data.hotelName is string && data.hotelName.size() <= 120)) &&
+        (!('durationDays' in data) || (data.durationDays is number && data.durationDays >= 1 && data.durationDays <= 3650)) &&
+        data.amountInr is number && data.amountInr >= 0 && data.amountInr <= 1000000 &&
+        data.method in ['Cash', 'UPI', 'Card', 'Online', 'BankTransfer'] &&
+        data.gatewayProvider in ['manual', 'cashfree'] &&
+        (!('gatewayReference' in data) || (data.gatewayReference is string && data.gatewayReference.size() <= 120)) &&
+        (!('screenshotUrl' in data) || (data.screenshotUrl is string && data.screenshotUrl.size() <= 1000 && data.screenshotUrl.matches('^https://.*'))) &&
+        (!('screenshotPath' in data) || (data.screenshotPath is string && data.screenshotPath.size() <= 300)) &&
+        data.status in ['Pending', 'pending_verification', 'Verified', 'Approved', 'Paid', 'Failed', 'Rejected', 'Refunded'] &&
+        (!('verifiedByUid' in data) || (data.verifiedByUid is string && data.verifiedByUid.size() <= 128)) &&
+        (!('approvedAtIso' in data) || (data.approvedAtIso is string && data.approvedAtIso.size() <= 40)) &&
+        (!('rejectionReason' in data) || (data.rejectionReason is string && data.rejectionReason.size() <= 300)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCategory(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'name', 'sortOrder', 'isActive', 'isPublic', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'name', 'description', 'sortOrder', 'isActive', 'isPublic', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 500 &&
+        data.isActive is bool &&
+        data.isPublic is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMenuItem(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'categoryId', 'name', 'description', 'priceInr', 'dietaryType', 'isAvailable', 'isPublic', 'prepTimeMinutes', 'variants', 'addons', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'categoryId', 'name', 'description', 'priceInr', 'dietaryType', 'imageUrl', 'isAvailable', 'isPopular', 'isPublic', 'prepTimeMinutes', 'variants', 'addons', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        isValidId(data.categoryId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.description is string && data.description.size() <= 400 &&
+        data.priceInr is number && data.priceInr >= 1 && data.priceInr <= 100000 &&
+        data.dietaryType in ['veg', 'non_veg', 'egg'] &&
+        (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500)) &&
+        data.isAvailable is bool &&
+        (!('isPopular' in data) || data.isPopular is bool) &&
+        data.isPublic is bool &&
+        data.prepTimeMinutes is number && data.prepTimeMinutes >= 1 && data.prepTimeMinutes <= 180 &&
+        data.variants is list && data.variants.size() <= 10 &&
+        data.addons is list && data.addons.size() <= 15 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTable(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'tableNumber', 'capacity', 'status', 'qrTokenId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'tableNumber', 'section', 'capacity', 'status', 'activeOrderId', 'assignedWaiterUid', 'assignedWaiterName', 'qrTokenId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        data.tableNumber is string && data.tableNumber.size() >= 1 && data.tableNumber.size() <= 24 &&
+        (!('section' in data) || (data.section is string && data.section.size() <= 60)) &&
+        data.capacity is number && data.capacity >= 1 && data.capacity <= 30 &&
+        data.status in ['Available', 'Occupied', 'Reserved', 'Bill Requested'] &&
+        (!('activeOrderId' in data) || (data.activeOrderId is string && data.activeOrderId.size() <= 128)) &&
+        (!('assignedWaiterUid' in data) || (data.assignedWaiterUid is string && data.assignedWaiterUid.size() <= 128)) &&
+        (!('assignedWaiterName' in data) || (data.assignedWaiterName is string && data.assignedWaiterName.size() <= 100)) &&
+        isValidId(data.qrTokenId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQrToken(data) {
+      return data.keys().hasAll(['tokenId', 'tenantId', 'ownerUid', 'memberUids', 'restaurantSlug', 'tableId', 'tableNumber', 'active', 'createdAt']) &&
+        data.keys().hasOnly(['tokenId', 'tenantId', 'ownerUid', 'memberUids', 'restaurantSlug', 'tableId', 'tableNumber', 'signature', 'active', 'createdAt']) &&
+        isValidId(data.tokenId) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        isValidSlug(data.restaurantSlug) &&
+        isValidId(data.tableId) &&
+        data.tableNumber is string && data.tableNumber.size() >= 1 && data.tableNumber.size() <= 24 &&
+        (!('signature' in data) || (data.signature is string && data.signature.size() <= 128)) &&
+        data.active is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll(['orderNumber', 'tenantId', 'ownerUid', 'memberUids', 'tableId', 'tableNumber', 'idempotencyKey', 'orderSource', 'status', 'paymentStatus', 'customerName', 'itemsSummary', 'subtotalInr', 'discountInr', 'cgstInr', 'sgstInr', 'serviceChargeInr', 'totalInr', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderNumber', 'tenantId', 'ownerUid', 'memberUids', 'tableId', 'tableNumber', 'qrTokenId', 'idempotencyKey', 'orderSource', 'status', 'paymentStatus', 'paymentMethod', 'paymentReference', 'customerName', 'notes', 'itemsSummary', 'subtotalInr', 'discountInr', 'cgstInr', 'sgstInr', 'serviceChargeInr', 'totalInr', 'createdAt', 'updatedAt']) &&
+        data.orderNumber is string && data.orderNumber.size() >= 3 && data.orderNumber.size() <= 32 &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        isValidId(data.tableId) &&
+        data.tableNumber is string && data.tableNumber.size() >= 1 && data.tableNumber.size() <= 24 &&
+        (!('qrTokenId' in data) || (data.qrTokenId is string && data.qrTokenId.size() <= 128)) &&
+        isValidId(data.idempotencyKey) &&
+        data.orderSource in ['qr', 'waiter', 'owner'] &&
+        data.status in ['Pending', 'Accepted', 'Preparing', 'Ready', 'Served', 'Completed', 'Rejected', 'Cancelled'] &&
+        data.paymentStatus in ['Unpaid', 'Pending', 'Paid', 'Refunded'] &&
+        (!('paymentMethod' in data) || data.paymentMethod in ['Unassigned', 'Cash', 'UPI', 'Card', 'Online']) &&
+        (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 120)) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 300)) &&
+        data.itemsSummary is list && data.itemsSummary.size() >= 1 && data.itemsSummary.size() <= 40 && data.itemsSummary[0] is map &&
+        data.subtotalInr is number && data.subtotalInr >= 0 && data.subtotalInr <= 500000 &&
+        data.discountInr is number && data.discountInr >= 0 && data.discountInr <= 500000 &&
+        data.cgstInr is number && data.cgstInr >= 0 && data.cgstInr <= 100000 &&
+        data.sgstInr is number && data.sgstInr >= 0 && data.sgstInr <= 100000 &&
+        data.serviceChargeInr is number && data.serviceChargeInr >= 0 && data.serviceChargeInr <= 100000 &&
+        data.totalInr is number && data.totalInr >= 0 && data.totalInr <= 700000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrderItem(data) {
+      return data.keys().hasAll(['orderId', 'tenantId', 'ownerUid', 'memberUids', 'menuItemId', 'name', 'dietaryType', 'quantity', 'unitPriceInr', 'lineTotalInr', 'prepStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orderId', 'tenantId', 'ownerUid', 'memberUids', 'menuItemId', 'name', 'dietaryType', 'variantName', 'addonNames', 'quantity', 'unitPriceInr', 'lineTotalInr', 'prepStatus', 'instructions', 'createdAt', 'updatedAt']) &&
+        isValidId(data.orderId) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        isValidId(data.menuItemId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.dietaryType in ['veg', 'non_veg', 'egg'] &&
+        (!('variantName' in data) || (data.variantName is string && data.variantName.size() <= 60)) &&
+        (!('addonNames' in data) || (data.addonNames is list && data.addonNames.size() <= 15)) &&
+        data.quantity is number && data.quantity >= 1 && data.quantity <= 50 &&
+        data.unitPriceInr is number && data.unitPriceInr >= 0 && data.unitPriceInr <= 100000 &&
+        data.lineTotalInr is number && data.lineTotalInr >= 0 && data.lineTotalInr <= 500000 &&
+        data.prepStatus in ['Pending', 'Preparing', 'Ready', 'Served'] &&
+        (!('instructions' in data) || (data.instructions is string && data.instructions.size() <= 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWaiterCall(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'tableId', 'tableNumber', 'qrTokenId', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'tableId', 'tableNumber', 'qrTokenId', 'reason', 'notes', 'status', 'handledByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        isValidId(data.tableId) &&
+        data.tableNumber is string && data.tableNumber.size() >= 1 && data.tableNumber.size() <= 24 &&
+        isValidId(data.qrTokenId) &&
+        data.reason in ['Call Waiter', 'Water Refill', 'Request Bill', 'Cutlery / Napkins', 'Order Help'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 200)) &&
+        data.status in ['Open', 'Acknowledged', 'Resolved'] &&
+        (!('handledByUid' in data) || (data.handledByUid is string && data.handledByUid.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'name', 'email', 'role', 'status', 'assignedTableNumbers', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'uid', 'name', 'email', 'phone', 'role', 'status', 'assignedTableNumbers', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        data.role in ['owner', 'hotel_owner', 'manager', 'waiter', 'kitchen', 'kitchen_staff'] &&
+        data.status in ['active', 'inactive'] &&
+        data.assignedTableNumbers is list && data.assignedTableNumbers.size() <= 50 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'customerName', 'rating', 'comment', 'isPublic', 'createdAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'orderId', 'tableNumber', 'customerName', 'rating', 'comment', 'isPublic', 'createdAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+        (!('tableNumber' in data) || (data.tableNumber is string && data.tableNumber.size() <= 24)) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() <= 500 &&
+        data.isPublic is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetCollection', 'targetId', 'summary', 'createdAt']) &&
+        data.tenantId is string && data.tenantId.size() >= 1 && data.tenantId.size() <= 128 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        isValidUidList(data.memberUids) &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 160 &&
+        data.actorRole is string && data.actorRole.size() >= 2 && data.actorRole.size() <= 32 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 80 &&
+        data.targetCollection is string && data.targetCollection.size() >= 2 && data.targetCollection.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 2 && data.summary.size() <= 300 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['tenantId', 'ownerUid', 'memberUids', 'restaurantName', 'subject', 'message', 'priority', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantId', 'ownerUid', 'memberUids', 'restaurantName', 'subject', 'message', 'priority', 'status', 'adminResponse', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        isValidUidList(data.memberUids) &&
+        data.restaurantName is string && data.restaurantName.size() >= 1 && data.restaurantName.size() <= 120 &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 140 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1000 &&
+        data.priority in ['Low', 'Medium', 'High'] &&
+        data.status in ['Open', 'In Progress', 'Resolved', 'Closed'] &&
+        (!('adminResponse' in data) || (data.adminResponse is string && data.adminResponse.size() <= 1000)) &&
+        isValidId(data.createdByUid) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOwnerLogin(data) {
+      return data.keys().hasAll(['loginId', 'email', 'phone', 'tenantId', 'ownerUid', 'hotelName', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['loginId', 'email', 'phone', 'tenantId', 'ownerUid', 'hotelName', 'status', 'createdAt', 'updatedAt']) &&
+        isValidLoginId(data.loginId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 &&
+        isValidId(data.tenantId) &&
+        isValidId(data.ownerUid) &&
+        data.hotelName is string && data.hotelName.size() >= 2 && data.hotelName.size() <= 120 &&
+        data.status in ['active', 'suspended', 'trial', 'pending_approval', 'rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegistrationLock(data) {
+      return data.keys().hasAll(['lockKey', 'lockType', 'ownerUid', 'tenantId', 'trialUsed', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['lockKey', 'lockType', 'ownerUid', 'tenantId', 'trialUsed', 'createdAt', 'updatedAt']) &&
+        isValidId(data.lockKey) &&
+        data.lockType in ['phone', 'email'] &&
+        isValidId(data.ownerUid) &&
+        isValidId(data.tenantId) &&
+        data.trialUsed is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlatformConfig(data) {
+      return data.keys().hasAll(['id', 'upiId', 'payeeName', 'paymentInstructions', 'freeTrialDays', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'upiId', 'payeeName', 'qrImageUrl', 'paymentInstructions', 'freeTrialDays', 'updatedAt']) &&
+        isValidPlanId(data.id) &&
+        data.upiId is string && data.upiId.size() <= 120 &&
+        data.payeeName is string && data.payeeName.size() >= 2 && data.payeeName.size() <= 120 &&
+        (!('qrImageUrl' in data) || (data.qrImageUrl is string && data.qrImageUrl.size() <= 1000 && (data.qrImageUrl == '' || data.qrImageUrl.matches('^https://.*')))) &&
+        data.paymentInstructions is string && data.paymentInstructions.size() <= 500 &&
+        data.freeTrialDays is number && data.freeTrialDays >= 1 && data.freeTrialDays <= 90 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQrCustomerRequest(tenantId, tableId, qrTokenId) {
+      return isValidId(qrTokenId) &&
+        exists(/databases/$(database)/documents/qrTokens/$(qrTokenId)) &&
+        get(/databases/$(database)/documents/qrTokens/$(qrTokenId)).data.active == true &&
+        get(/databases/$(database)/documents/qrTokens/$(qrTokenId)).data.tenantId == tenantId &&
+        get(/databases/$(database)/documents/qrTokens/$(qrTokenId)).data.tableId == tableId &&
+        exists(/databases/$(database)/documents/restaurants/$(tenantId)) &&
+        get(/databases/$(database)/documents/restaurants/$(tenantId)).data.status in ['active', 'trial'];
+    }
+
+    // =========================================================================
+    // COLLECTION MATCH BLOCKS (ALL 19 COLLECTIONS)
+    // =========================================================================
+
+    // 1. USERS (Strict PII Isolation)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isVerifiedUser() && isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        userId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (incoming().primaryRole in ['owner', 'hotel_owner', 'customer'] || isSuperAdmin());
+      allow update: if isVerifiedUser() && isValidId(userId) &&
+        isValidUser(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (request.auth.uid == userId &&
+            (!('trialUsed' in existing()) || existing().trialUsed != true || incoming().trialUsed == true) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'loginId', 'hotelName', 'mobileVerified', 'trialUsed', 'locale', 'defaultTenantId', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // 2. ADMINS (Super Admin Registry)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isVerifiedUser() && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId) && isSuperAdmin() &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(userId) && isSuperAdmin() &&
+        isValidAdmin(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['active', 'email']);
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // 3. PLANS (Public Pricing Tiers, Super Admin Managed)
+    match /plans/{planId} {
+      allow get: if isValidPlanId(planId);
+      allow list: if resource.data.active == true || isSuperAdmin();
+      allow create: if isValidPlanId(planId) && isSuperAdmin() &&
+        isValidPlan(incoming()) &&
+        incoming().id == planId &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidPlanId(planId) && isSuperAdmin() &&
+        isValidPlan(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'monthlyPriceInr', 'durationDays', 'isTrial', 'tagline', 'maxTables', 'maxStaff', 'maxBranches', 'features', 'active', 'updatedAt']);
+      allow delete: if isValidPlanId(planId) && isSuperAdmin();
+    }
+
+    // 4. RESTAURANTS (Multi-Tenant Storefronts)
+    match /restaurants/{tenantId} {
+      allow get: if isValidId(tenantId) && (
+        existing().status in ['active', 'trial'] ||
+        isTenantMemberOnResource()
+      );
+      allow list: if resource.data.status in ['active', 'trial'] || isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(tenantId) &&
+        isValidRestaurant(incoming()) &&
+        incoming().tenantId == tenantId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (incoming().ownerUid == request.auth.uid &&
+            request.auth.uid in incoming().memberUids &&
+            !('approvedAtIso' in incoming()) &&
+            !('rejectionReason' in incoming()) &&
+            incoming().status in ['trial', 'pending_approval'])
+        );
+      allow update: if isVerifiedUser() && isValidId(tenantId) &&
+        isValidRestaurant(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'businessType', 'logoUrl', 'address', 'city', 'phone', 'email', 'gstin', 'openingHours', 'cgstPct', 'sgstPct', 'serviceChargePct', 'wifiEnabled', 'wifiSsid', 'wifiPassword', 'googleReviewUrl', 'memberUids', 'updatedAt']))
+        );
+      allow delete: if isValidId(tenantId) && isSuperAdmin();
+    }
+
+    // 5. RESTAURANT SETTINGS (Private Tenant Config)
+    match /restaurantSettings/{tenantId} {
+      allow get: if isValidId(tenantId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(tenantId) &&
+        isValidRestaurantSettings(incoming()) &&
+        incoming().tenantId == tenantId &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (incoming().ownerUid == request.auth.uid && request.auth.uid in incoming().memberUids)
+        );
+      allow update: if isVerifiedUser() && isValidId(tenantId) &&
+        isValidRestaurantSettings(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['gstin', 'invoicePrefix', 'cgstPct', 'sgstPct', 'serviceChargePct', 'upiId', 'autoAcceptOrders', 'allowWaiterCalls', 'wifiEnabled', 'wifiSsid', 'wifiPassword', 'googleReviewUrl', 'memberUids', 'updatedAt']))
+        );
+      allow delete: if isValidId(tenantId) && isSuperAdmin();
+    }
+
+    // 6. MEMBERSHIPS (Master Tenant-Role Source of Truth)
+    match /memberships/{membershipId} {
+      allow get: if isValidId(membershipId) && isVerifiedUser() && (
+        existing().uid == request.auth.uid ||
+        existing().ownerUid == request.auth.uid ||
+        isSuperAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.uid == request.auth.uid ||
+        resource.data.ownerUid == request.auth.uid ||
+        isSuperAdmin()
+      );
+      allow create: if isVerifiedUser() && isValidId(membershipId) &&
+        isValidMembership(incoming()) &&
+        membershipId == incoming().tenantId + '_' + incoming().uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (incoming().ownerUid == request.auth.uid && incoming().uid == request.auth.uid && incoming().role in ['owner', 'hotel_owner']) ||
+          (hasTenantRole(incoming().tenantId, ['owner', 'hotel_owner', 'manager']) && incoming().role in ['manager', 'waiter', 'kitchen', 'kitchen_staff'])
+        );
+      allow update: if isVerifiedUser() && isValidId(membershipId) &&
+        isValidMembership(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().uid == existing().uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (hasTenantRole(existing().tenantId, ['owner', 'hotel_owner', 'manager']) &&
+            incoming().role in ['manager', 'waiter', 'kitchen', 'kitchen_staff'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'assignedTableIds', 'updatedAt']))
+        );
+      allow delete: if isValidId(membershipId) && (isSuperAdmin() || hasTenantRole(existing().tenantId, ['owner', 'hotel_owner']));
+    }
+
+    // 7. SUBSCRIPTIONS (Super Admin Activated, Owner Read & Renewal Request Only)
+    match /subscriptions/{subscriptionId} {
+      allow get: if isValidId(subscriptionId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(subscriptionId) &&
+        isValidSubscription(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (incoming().ownerUid == request.auth.uid &&
+            request.auth.uid in incoming().memberUids &&
+            !('approvedAtIso' in incoming()) &&
+            !('approvedByUid' in incoming()) &&
+            incoming().status in ['trial', 'pending_verification'] &&
+            incoming().renewalStatus == 'pending_verification')
+        );
+      allow update: if isVerifiedUser() && isValidId(subscriptionId) &&
+        isValidSubscription(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            incoming().status == existing().status &&
+            incoming().expiryDateIso == existing().expiryDateIso &&
+            incoming().planId == existing().planId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['renewalStatus', 'updatedAt']) &&
+            incoming().renewalStatus == 'pending_verification')
+        );
+      allow delete: if isValidId(subscriptionId) && isSuperAdmin();
+    }
+
+    // 8. PAYMENTS (Never count Pending/pending_verification/Failed/Rejected as revenue; ONLY Super Admin approves subscription payments)
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          ((isTenantOwnerOrManager(incoming().tenantId) || incoming().ownerUid == request.auth.uid) &&
+            request.auth.uid in incoming().memberUids &&
+            incoming().paymentType == 'subscription' &&
+            incoming().status in ['Pending', 'pending_verification'] &&
+            !('verifiedByUid' in incoming()) &&
+            !('approvedAtIso' in incoming()) &&
+            !('rejectionReason' in incoming())) ||
+          (isTenantStaff(incoming().tenantId) &&
+            incoming().paymentType == 'order' &&
+            ((incoming().method in ['Cash', 'UPI', 'Card'] && incoming().status in ['Pending', 'Paid']) ||
+             (incoming().method == 'Online' && incoming().status == 'Pending')))
+        );
+      allow update: if isVerifiedUser() && isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().paymentType == existing().paymentType &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            existing().paymentType == 'order' &&
+            existing().status != 'Refunded' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gatewayReference', 'notes', 'updatedAt']) &&
+            !(incoming().method == 'Online' && incoming().status == 'Paid'))
+        );
+      allow delete: if isValidId(paymentId) && isSuperAdmin();
+    }
+
+    // 9. CATEGORIES (Public Catalog + Tenant Owner/Manager Write)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId) && (existing().isPublic == true || isTenantMemberOnResource());
+      allow list: if resource.data.isPublic == true || isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantOwnerOrManager(incoming().tenantId);
+      allow update: if isVerifiedUser() && isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'sortOrder', 'isActive', 'isPublic', 'memberUids', 'updatedAt']))
+        );
+      allow delete: if isValidId(categoryId) && isTenantOwnerOrManager(existing().tenantId);
+    }
+
+    // 10. MENU ITEMS (Public Catalog + Tenant Owner/Manager Write)
+    match /menuItems/{menuItemId} {
+      allow get: if isValidId(menuItemId) && (existing().isPublic == true || isTenantMemberOnResource());
+      allow list: if resource.data.isPublic == true || isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(menuItemId) &&
+        isValidMenuItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantOwnerOrManager(incoming().tenantId);
+      allow update: if isVerifiedUser() && isValidId(menuItemId) &&
+        isValidMenuItem(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['categoryId', 'name', 'description', 'priceInr', 'dietaryType', 'imageUrl', 'isAvailable', 'isPopular', 'isPublic', 'prepTimeMinutes', 'variants', 'addons', 'memberUids', 'updatedAt']))
+        );
+      allow delete: if isValidId(menuItemId) && isTenantOwnerOrManager(existing().tenantId);
+    }
+
+    // 11. TABLES (Tenant Operational Layout)
+    match /tables/{tableId} {
+      allow get: if isValidId(tableId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(tableId) &&
+        isValidTable(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantOwnerOrManager(incoming().tenantId);
+      allow update: if isVerifiedUser() && isValidId(tableId) &&
+        isValidTable(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['tableNumber', 'section', 'capacity', 'status', 'activeOrderId', 'assignedWaiterUid', 'assignedWaiterName', 'qrTokenId', 'memberUids', 'updatedAt'])) ||
+          (hasTenantRole(existing().tenantId, ['waiter']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activeOrderId', 'updatedAt']))
+        );
+      allow delete: if isValidId(tableId) && isTenantOwnerOrManager(existing().tenantId);
+    }
+
+    // 12. QR TOKENS (Public get by exact tokenId only; no public list!)
+    match /qrTokens/{tokenId} {
+      allow get: if isValidId(tokenId);
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(tokenId) &&
+        isValidQrToken(incoming()) &&
+        incoming().tokenId == tokenId &&
+        incoming().createdAt == request.time &&
+        isTenantOwnerOrManager(incoming().tenantId);
+      allow update: if isVerifiedUser() && isValidId(tokenId) &&
+        isValidQrToken(incoming()) &&
+        incoming().tokenId == existing().tokenId &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['active', 'tableNumber', 'signature', 'memberUids']))
+        );
+      allow delete: if isValidId(tokenId) && isTenantOwnerOrManager(existing().tenantId);
+    }
+
+    // 13. ORDERS (QR Customer Create & Single-Order Tracking + Role-Tiered Staff Workflow)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (
+        isTenantMemberOnResource() ||
+        existing().orderSource == 'qr'
+      );
+      allow list: if isTenantMemberOnResource();
+      allow create: if isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantStaff(incoming().tenantId) &&
+            incoming().orderSource in ['waiter', 'owner']) ||
+          (incoming().orderSource == 'qr' &&
+            incoming().status == 'Pending' &&
+            incoming().paymentStatus == 'Unpaid' &&
+            isValidQrCustomerRequest(incoming().tenantId, incoming().tableId, incoming().qrTokenId) &&
+            incoming().ownerUid == get(/databases/$(database)/documents/restaurants/$(incoming().tenantId)).data.ownerUid &&
+            incoming().memberUids == get(/databases/$(database)/documents/restaurants/$(incoming().tenantId)).data.memberUids)
+        );
+      allow update: if isVerifiedUser() && isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().idempotencyKey == existing().idempotencyKey &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (!(existing().status in ['Completed', 'Rejected', 'Cancelled']) && (
+            // Tier 1: Owner / Manager full operational & billing update
+            (isTenantOwnerOrManager(existing().tenantId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'paymentReference', 'discountInr', 'totalInr', 'notes', 'itemsSummary', 'updatedAt'])) ||
+            // Tier 2: Kitchen Staff — prep status transitions only
+            (hasTenantRole(existing().tenantId, ['kitchen', 'kitchen_staff']) &&
+              incoming().status in ['Accepted', 'Preparing', 'Ready', 'Rejected'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+            // Tier 3: Waiter — service & offline billing settlement
+            (hasTenantRole(existing().tenantId, ['waiter']) &&
+              incoming().status in ['Accepted', 'Served', 'Completed', 'Cancelled'] &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'paymentStatus', 'paymentMethod', 'paymentReference', 'updatedAt']))
+          ))
+        );
+      allow delete: if isValidId(orderId) && isSuperAdmin();
+    }
+
+    // 14. ORDER ITEMS (Item-level KDS Tracking with Atomicity Guarantee)
+    match /orderItems/{orderItemId} {
+      allow get: if isValidId(orderItemId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isValidId(orderItemId) &&
+        isValidOrderItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orders/$(incoming().orderId)) && (
+          isSuperAdmin() ||
+          isTenantStaff(incoming().tenantId) ||
+          (incoming().prepStatus == 'Pending' &&
+            exists(/databases/$(database)/documents/restaurants/$(incoming().tenantId)) &&
+            incoming().ownerUid == get(/databases/$(database)/documents/restaurants/$(incoming().tenantId)).data.ownerUid &&
+            incoming().memberUids == get(/databases/$(database)/documents/restaurants/$(incoming().tenantId)).data.memberUids)
+        );
+      allow update: if isVerifiedUser() && isValidId(orderItemId) &&
+        isValidOrderItem(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().orderId == existing().orderId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (existing().prepStatus != 'Served' &&
+            isTenantStaff(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['prepStatus', 'updatedAt']))
+        );
+      allow delete: if isValidId(orderItemId) && isSuperAdmin();
+    }
+
+    // 15. WAITER CALLS (QR Customer Create + Waiter/Manager Resolution)
+    match /waiterCalls/{callId} {
+      allow get: if isValidId(callId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isValidId(callId) &&
+        isValidWaiterCall(incoming()) &&
+        incoming().status == 'Open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          isTenantStaff(incoming().tenantId) ||
+          (isValidQrCustomerRequest(incoming().tenantId, incoming().tableId, incoming().qrTokenId) &&
+            incoming().ownerUid == get(/databases/$(database)/documents/restaurants/$(incoming().tenantId)).data.ownerUid)
+        );
+      allow update: if isVerifiedUser() && isValidId(callId) &&
+        isValidWaiterCall(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (existing().status != 'Resolved' &&
+            hasTenantRole(existing().tenantId, ['owner', 'hotel_owner', 'manager', 'waiter']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handledByUid', 'updatedAt']))
+        );
+      allow delete: if isValidId(callId) && isTenantOwnerOrManager(existing().tenantId);
+    }
+
+    // 16. STAFF (Strict PII & Tenant Owner/Manager Control)
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(staffId) &&
+        isValidStaff(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantOwnerOrManager(incoming().tenantId);
+      allow update: if isVerifiedUser() && isValidId(staffId) &&
+        isValidStaff(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'role', 'status', 'assignedTableNumbers', 'uid', 'memberUids', 'updatedAt']))
+        );
+      allow delete: if isValidId(staffId) && isTenantOwnerOrManager(existing().tenantId);
+    }
+
+    // 17. REVIEWS (Public Customer Feedback & Owner Dashboard)
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId) && (existing().isPublic == true || isTenantMemberOnResource());
+      allow list: if resource.data.isPublic == true || isTenantMemberOnResource();
+      allow create: if isValidId(reviewId) &&
+        isValidReview(incoming()) &&
+        incoming().isPublic == true &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/restaurants/$(incoming().tenantId)) &&
+        incoming().ownerUid == get(/databases/$(database)/documents/restaurants/$(incoming().tenantId)).data.ownerUid;
+      allow update: if isValidId(reviewId) && isSuperAdmin() &&
+        isValidReview(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isPublic']);
+      allow delete: if isValidId(reviewId) && isSuperAdmin();
+    }
+
+    // 18. AUDIT LOGS (Immutable Append-Only)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time && (
+          isSuperAdmin() ||
+          isTenantStaff(incoming().tenantId)
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 19. SUPPORT TICKETS (Tenant Creates, Super Admin Responds/Resolves)
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && isTenantMemberOnResource();
+      allow list: if isTenantMemberOnResource();
+      allow create: if isVerifiedUser() && isValidId(ticketId) &&
+        isValidSupportTicket(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().status == 'Open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isTenantOwnerOrManager(incoming().tenantId);
+      allow update: if isVerifiedUser() && isValidId(ticketId) &&
+        isValidSupportTicket(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (isTenantOwnerOrManager(existing().tenantId) &&
+            existing().status != 'Closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['message', 'priority', 'updatedAt']))
+        );
+      allow delete: if isValidId(ticketId) && isSuperAdmin();
+    }
+
+    // 20. OWNER LOGINS (Exact-Key Login ID Resolution — No Public List)
+    match /ownerLogins/{loginId} {
+      allow get: if isValidLoginId(loginId);
+      allow list: if isSuperAdmin();
+      allow create: if isVerifiedUser() && isValidLoginId(loginId) &&
+        isValidOwnerLogin(incoming()) &&
+        incoming().loginId == loginId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (incoming().ownerUid == request.auth.uid &&
+            incoming().status in ['pending_approval', 'trial'])
+        );
+      allow update: if isVerifiedUser() && isValidLoginId(loginId) &&
+        isValidOwnerLogin(incoming()) &&
+        incoming().loginId == existing().loginId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isSuperAdmin();
+      allow delete: if isValidLoginId(loginId) && isSuperAdmin();
+    }
+
+    // 21. REGISTRATION LOCKS (Duplicate Phone/Email & Anti-Repeat Free Trial Locks)
+    match /registrationLocks/{lockKey} {
+      allow get: if isValidId(lockKey);
+      allow list: if isSuperAdmin();
+      allow create: if isVerifiedUser() && isValidId(lockKey) &&
+        isValidRegistrationLock(incoming()) &&
+        incoming().lockKey == lockKey &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          incoming().ownerUid == request.auth.uid
+        );
+      allow update: if isVerifiedUser() && isValidId(lockKey) &&
+        isValidRegistrationLock(incoming()) &&
+        incoming().lockKey == existing().lockKey &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isSuperAdmin() ||
+          (existing().ownerUid == request.auth.uid &&
+            existing().trialUsed == false &&
+            incoming().trialUsed == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['trialUsed', 'updatedAt']))
+        );
+      allow delete: if isValidId(lockKey) && isSuperAdmin();
+    }
+
+    // 22. PLATFORM CONFIG (Super Admin Managed Payment QR & Free Trial Settings)
+    match /platformConfig/{configId} {
+      allow get: if isValidPlanId(configId) && (configId == 'billing' || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create: if isValidPlanId(configId) && isSuperAdmin() &&
+        isValidPlatformConfig(incoming()) &&
+        incoming().id == configId &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidPlanId(configId) && isSuperAdmin() &&
+        isValidPlatformConfig(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidPlanId(configId) && isSuperAdmin();
+    }
+  }
+}

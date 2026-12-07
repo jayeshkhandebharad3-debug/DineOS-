@@ -1,0 +1,8 @@
+{
+  "name": "RestaurantOS",
+  "description": "Smart Restaurant Management Platform — Multi-tenant SaaS for Indian restaurants, cafes, hotels, and food outlets featuring digital QR menus, live order management, Kitchen Display System, waiter calls, GST billing, and analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,566 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Private authenticated user profile with primary role metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "loginId": { "type": "string", "maxLength": 32 },
+        "hotelName": { "type": "string", "maxLength": 120 },
+        "mobileVerified": { "type": "boolean" },
+        "trialUsed": { "type": "boolean" },
+        "locale": { "type": "string", "enum": ["en", "mr", "hi"] },
+        "primaryRole": { "type": "string", "enum": ["super_admin", "owner", "hotel_owner", "manager", "waiter", "kitchen", "kitchen_staff", "customer"] },
+        "defaultTenantId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "locale", "primaryRole", "createdAt", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Platform Super Admin registry entry",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "active", "createdAt"]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "SaaS subscription tier definition",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 60 },
+        "monthlyPriceInr": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "isTrial": { "type": "boolean" },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "maxTables": { "type": "number" },
+        "maxStaff": { "type": "number" },
+        "maxBranches": { "type": "number" },
+        "features": { "type": "array" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "monthlyPriceInr", "tagline", "maxTables", "maxStaff", "maxBranches", "features", "active", "updatedAt"]
+    },
+    "Restaurant": {
+      "title": "Restaurant",
+      "description": "Tenant restaurant master profile and public storefront metadata",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "businessType": { "type": "string", "enum": ["Restaurant", "Cafe", "Hotel", "Food Outlet", "Cloud Kitchen", "QSR"] },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "address": { "type": "string", "maxLength": 240 },
+        "city": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "ownerName": { "type": "string", "maxLength": 100 },
+        "loginId": { "type": "string", "maxLength": 32 },
+        "mobileVerified": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "trialUsed": { "type": "boolean" },
+        "approvedAtIso": { "type": "string", "maxLength": 40 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "openingHours": { "type": "string", "maxLength": 120 },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "timezone": { "type": "string", "enum": ["Asia/Kolkata"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "trial", "pending_approval", "rejected"] },
+        "planId": { "type": "string", "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "cgstPct": { "type": "number" },
+        "sgstPct": { "type": "number" },
+        "serviceChargePct": { "type": "number" },
+        "wifiEnabled": { "type": "boolean" },
+        "wifiSsid": { "type": "string", "maxLength": 80 },
+        "wifiPassword": { "type": "string", "maxLength": 80 },
+        "googleReviewUrl": { "type": "string", "maxLength": 300 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "name", "slug", "businessType", "address", "city", "phone", "openingHours", "currency", "timezone", "status", "planId", "ownerUid", "memberUids", "cgstPct", "sgstPct", "serviceChargePct", "wifiEnabled", "createdAt", "updatedAt"]
+    },
+    "RestaurantSettings": {
+      "title": "RestaurantSettings",
+      "description": "Private tenant operational, billing, and tax configuration",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "invoicePrefix": { "type": "string", "maxLength": 16 },
+        "cgstPct": { "type": "number" },
+        "sgstPct": { "type": "number" },
+        "serviceChargePct": { "type": "number" },
+        "upiId": { "type": "string", "maxLength": 100 },
+        "autoAcceptOrders": { "type": "boolean" },
+        "allowWaiterCalls": { "type": "boolean" },
+        "wifiEnabled": { "type": "boolean" },
+        "wifiSsid": { "type": "string", "maxLength": 80 },
+        "wifiPassword": { "type": "string", "maxLength": 80 },
+        "googleReviewUrl": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "invoicePrefix", "cgstPct", "sgstPct", "serviceChargePct", "autoAcceptOrders", "allowWaiterCalls", "wifiEnabled", "updatedAt"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "Authoritative tenant-to-user role mapping keyed by {tenantId}_{uid}",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["owner", "hotel_owner", "manager", "waiter", "kitchen", "kitchen_staff"] },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "assignedTableIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "uid", "ownerUid", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Tenant SaaS subscription lifecycle, plan tier, and renewal window",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "planId": { "type": "string", "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "planName": { "type": "string", "maxLength": 80 },
+        "monthlyAmountInr": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "isTrial": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["trial", "active", "pending_verification", "past_due", "expired", "suspended", "cancelled"] },
+        "startDateIso": { "type": "string", "maxLength": 40 },
+        "expiryDateIso": { "type": "string", "maxLength": 40 },
+        "renewalStatus": { "type": "string", "enum": ["auto", "manual", "pending_verification", "expired"] },
+        "gatewayProvider": { "type": "string", "enum": ["manual", "cashfree"] },
+        "approvedAtIso": { "type": "string", "maxLength": 40 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "planId", "monthlyAmountInr", "status", "startDateIso", "expiryDateIso", "renewalStatus", "gatewayProvider", "createdAt", "updatedAt"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Subscription or order billing payment record; pending/failed/rejected never counted as revenue",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "paymentType": { "type": "string", "enum": ["subscription", "order"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "planId": { "type": "string", "maxLength": 40 },
+        "planName": { "type": "string", "maxLength": 80 },
+        "hotelName": { "type": "string", "maxLength": 120 },
+        "durationDays": { "type": "number" },
+        "amountInr": { "type": "number" },
+        "method": { "type": "string", "enum": ["Cash", "UPI", "Card", "Online", "BankTransfer"] },
+        "gatewayProvider": { "type": "string", "enum": ["manual", "cashfree"] },
+        "gatewayReference": { "type": "string", "maxLength": 120 },
+        "screenshotUrl": { "type": "string", "maxLength": 1000 },
+        "screenshotPath": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["Pending", "pending_verification", "Verified", "Approved", "Paid", "Failed", "Rejected", "Refunded"] },
+        "verifiedByUid": { "type": "string", "maxLength": 128 },
+        "approvedAtIso": { "type": "string", "maxLength": 40 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "paymentType", "referenceId", "amountInr", "method", "gatewayProvider", "status", "createdAt", "updatedAt"]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Restaurant menu category",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "name", "sortOrder", "isActive", "isPublic", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Restaurant food item with INR price, veg/non-veg classification, variants, and add-ons",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "categoryId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "priceInr": { "type": "number" },
+        "dietaryType": { "type": "string", "enum": ["veg", "non_veg", "egg"] },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "isAvailable": { "type": "boolean" },
+        "isPopular": { "type": "boolean" },
+        "isPublic": { "type": "boolean" },
+        "prepTimeMinutes": { "type": "number" },
+        "variants": { "type": "array" },
+        "addons": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "categoryId", "name", "description", "priceInr", "dietaryType", "isAvailable", "isPublic", "prepTimeMinutes", "variants", "addons", "createdAt", "updatedAt"]
+    },
+    "Table": {
+      "title": "Table",
+      "description": "Dining table with live occupancy state, assigned waiter, and QR token link",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "tableNumber": { "type": "string", "maxLength": 24 },
+        "section": { "type": "string", "maxLength": 60 },
+        "capacity": { "type": "number" },
+        "status": { "type": "string", "enum": ["Available", "Occupied", "Reserved", "Bill Requested"] },
+        "activeOrderId": { "type": "string", "maxLength": 128 },
+        "assignedWaiterUid": { "type": "string", "maxLength": 128 },
+        "assignedWaiterName": { "type": "string", "maxLength": 100 },
+        "qrTokenId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "tableNumber", "capacity", "status", "qrTokenId", "createdAt", "updatedAt"]
+    },
+    "QrToken": {
+      "title": "QrToken",
+      "description": "Table-specific opaque QR token mapping to a tenant restaurant and dining table",
+      "type": "object",
+      "properties": {
+        "tokenId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "restaurantSlug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "tableId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableNumber": { "type": "string", "maxLength": 24 },
+        "signature": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenId", "tenantId", "ownerUid", "memberUids", "restaurantSlug", "tableId", "tableNumber", "active", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Dine-in restaurant order submitted via table QR, waiter, or owner",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 32 },
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "tableId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableNumber": { "type": "string", "maxLength": 24 },
+        "qrTokenId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderSource": { "type": "string", "enum": ["qr", "waiter", "owner"] },
+        "status": { "type": "string", "enum": ["Pending", "Accepted", "Preparing", "Ready", "Served", "Completed", "Rejected", "Cancelled"] },
+        "paymentStatus": { "type": "string", "enum": ["Unpaid", "Pending", "Paid", "Refunded"] },
+        "paymentMethod": { "type": "string", "enum": ["Unassigned", "Cash", "UPI", "Card", "Online"] },
+        "paymentReference": { "type": "string", "maxLength": 120 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "itemsSummary": { "type": "array" },
+        "subtotalInr": { "type": "number" },
+        "discountInr": { "type": "number" },
+        "cgstInr": { "type": "number" },
+        "sgstInr": { "type": "number" },
+        "serviceChargeInr": { "type": "number" },
+        "totalInr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "tenantId", "ownerUid", "memberUids", "tableId", "tableNumber", "idempotencyKey", "orderSource", "status", "paymentStatus", "customerName", "itemsSummary", "subtotalInr", "discountInr", "cgstInr", "sgstInr", "serviceChargeInr", "totalInr", "createdAt", "updatedAt"]
+    },
+    "OrderItem": {
+      "title": "OrderItem",
+      "description": "Individual line item in an order with item-level kitchen preparation status",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "menuItemId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "dietaryType": { "type": "string", "enum": ["veg", "non_veg", "egg"] },
+        "variantName": { "type": "string", "maxLength": 60 },
+        "addonNames": { "type": "array" },
+        "quantity": { "type": "number" },
+        "unitPriceInr": { "type": "number" },
+        "lineTotalInr": { "type": "number" },
+        "prepStatus": { "type": "string", "enum": ["Pending", "Preparing", "Ready", "Served"] },
+        "instructions": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "tenantId", "ownerUid", "memberUids", "menuItemId", "name", "dietaryType", "quantity", "unitPriceInr", "lineTotalInr", "prepStatus", "createdAt", "updatedAt"]
+    },
+    "WaiterCall": {
+      "title": "WaiterCall",
+      "description": "Table service call raised by a QR customer for water, cutlery, assistance, or bill",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "tableId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableNumber": { "type": "string", "maxLength": 24 },
+        "qrTokenId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "enum": ["Call Waiter", "Water Refill", "Request Bill", "Cutlery / Napkins", "Order Help"] },
+        "notes": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["Open", "Acknowledged", "Resolved"] },
+        "handledByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "tableId", "tableNumber", "qrTokenId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "Staff": {
+      "title": "Staff",
+      "description": "Tenant staff roster record with role and assigned tables",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "role": { "type": "string", "enum": ["owner", "hotel_owner", "manager", "waiter", "kitchen", "kitchen_staff"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "assignedTableNumbers": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "name", "email", "role", "status", "assignedTableNumbers", "createdAt", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer dining feedback and star rating for a restaurant",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "tableNumber": { "type": "string", "maxLength": 24 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 500 },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "customerName", "rating", "comment", "isPublic", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable operational and platform audit trail",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "memberUids": { "type": "array" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorRole": { "type": "string", "maxLength": 32 },
+        "action": { "type": "string", "maxLength": 80 },
+        "targetCollection": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "summary": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "actorUid", "actorEmail", "actorRole", "action", "targetCollection", "targetId", "summary", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Tenant-to-Super-Admin support ticket",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "restaurantName": { "type": "string", "maxLength": 120 },
+        "subject": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 1000 },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "status": { "type": "string", "enum": ["Open", "In Progress", "Resolved", "Closed"] },
+        "adminResponse": { "type": "string", "maxLength": 1000 },
+        "createdByUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "ownerUid", "memberUids", "restaurantName", "subject", "message", "priority", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "OwnerLogin": {
+      "title": "OwnerLogin",
+      "description": "Exact-key Login ID lookup resolving a Hotel Owner Login ID to Firebase email, mobile, and account status",
+      "type": "object",
+      "properties": {
+        "loginId": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hotelName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "suspended", "trial", "pending_approval", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["loginId", "email", "phone", "tenantId", "ownerUid", "hotelName", "status", "createdAt", "updatedAt"]
+    },
+    "RegistrationLock": {
+      "title": "RegistrationLock",
+      "description": "Duplicate registration and repeat free-trial prevention lock keyed by normalized phone or email key",
+      "type": "object",
+      "properties": {
+        "lockKey": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lockType": { "type": "string", "enum": ["phone", "email"] },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "trialUsed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["lockKey", "lockType", "ownerUid", "tenantId", "trialUsed", "createdAt", "updatedAt"]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Super Admin managed platform payment gateway QR and free trial configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 40, "pattern": "^[a-z0-9_\\-]+$" },
+        "upiId": { "type": "string", "maxLength": 120 },
+        "payeeName": { "type": "string", "maxLength": 120 },
+        "qrImageUrl": { "type": "string", "maxLength": 1000 },
+        "paymentInstructions": { "type": "string", "maxLength": 500 },
+        "freeTrialDays": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "upiId", "payeeName", "paymentInstructions", "freeTrialDays", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private authenticated user profiles (strictly owner or Super Admin readable)"
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Platform Super Admin registry"
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "Public SaaS subscription tiers including 5-day Free Trial and custom Super Admin plans"
+    },
+    "/restaurants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Restaurant" },
+      "description": "Multi-tenant restaurant records and public storefront metadata"
+    },
+    "/restaurantSettings/{tenantId}": {
+      "schema": { "$ref": "#/entities/RestaurantSettings" },
+      "description": "Private operational, billing, and tax configuration per tenant"
+    },
+    "/memberships/{membershipId}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Tenant membership and RBAC role assignments keyed by {tenantId}_{uid}"
+    },
+    "/subscriptions/{subscriptionId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Restaurant subscription status, dates, trial days, and renewal state"
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Subscription manual verification requests (with screenshots) and dine-in billing payments"
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Tenant-scoped menu categories"
+    },
+    "/menuItems/{menuItemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Tenant-scoped food items with variants, add-ons, and INR pricing"
+    },
+    "/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/Table" },
+      "description": "Tenant dining tables with occupancy state and QR linkage"
+    },
+    "/qrTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/QrToken" },
+      "description": "Table-specific secure QR tokens for public menu access"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Tenant orders created via QR table menu, waiter, or owner"
+    },
+    "/orderItems/{orderItemId}": {
+      "schema": { "$ref": "#/entities/OrderItem" },
+      "description": "Item-level order lines with kitchen preparation status"
+    },
+    "/waiterCalls/{callId}": {
+      "schema": { "$ref": "#/entities/WaiterCall" },
+      "description": "Real-time waiter assistance requests from dining tables"
+    },
+    "/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/Staff" },
+      "description": "Private restaurant staff directory and table assignments"
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer ratings and dining feedback"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational and administrative audit trail"
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Tenant support tickets managed by Super Admin"
+    },
+    "/ownerLogins/{loginId}": {
+      "schema": { "$ref": "#/entities/OwnerLogin" },
+      "description": "Exact-key Login ID lookup for Hotel Owner authentication (no public list)"
+    },
+    "/registrationLocks/{lockKey}": {
+      "schema": { "$ref": "#/entities/RegistrationLock" },
+      "description": "Duplicate registration & anti-repeat free-trial lock registry"
+    },
+    "/platformConfig/{configId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Super Admin configured Platform Payment Gateway QR & trial settings"
+    }
+  }
+}

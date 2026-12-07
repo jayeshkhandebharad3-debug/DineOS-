@@ -21,6 +21,21 @@
       href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:ital,opsz,wght@0,9..40,400..700;1,9..40,400..700&family=JetBrains+Mono:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        var l = window.location;
+        if (!l.search) return;
+        var params = new URLSearchParams(l.search);
+        var redirectedPath = params.get('p');
+        if (!redirectedPath) return;
+        var redirectedQuery = params.get('q');
+        var basePathname = l.pathname.replace(/\/+$/, '');
+        var cleanRoute = redirectedPath.charAt(0) === '/' ? redirectedPath : '/' + redirectedPath;
+        var nextUrl =
+          basePathname + cleanRoute + (redirectedQuery ? '?' + redirectedQuery : '') + l.hash;
+        window.history.replaceState(null, '', nextUrl);
+      })();
+    </script>
   </head>
   <body class="bg-[#FBF7F0] text-[#1C1715] antialiased selection:bg-[#6B1D2A]/20 selection:text-[#1C1715]">
     <div id="root"></div>

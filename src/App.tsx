@@ -1423,11 +1423,22 @@ function DineOsWorkspace({
   );
 }
 
+function resolveRouterBasename(): string | undefined {
+  const rawBase = (import.meta.env.BASE_URL || '/').trim();
+  if (!rawBase || rawBase === '/' || rawBase === './') {
+    return undefined;
+  }
+  const normalized = rawBase.replace(/\/+$/, '');
+  return normalized || undefined;
+}
+
 export default function App() {
+  const routerBasename = resolveRouterBasename();
+
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <BrowserRouter>
+        <BrowserRouter basename={routerBasename}>
           <Routes>
             <Route
               path="/menu/:restaurantSlug/:tableToken"

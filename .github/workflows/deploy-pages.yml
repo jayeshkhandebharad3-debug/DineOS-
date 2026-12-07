@@ -26,11 +26,36 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Verify checked-out commit and lockfile versions
+        shell: bash
+        run: |
+          echo "Branch/Ref: ${GITHUB_REF_NAME:-unknown}"
+          echo "Commit SHA: $(git rev-parse HEAD)"
+          node -e '
+            const fs = require("fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            const hasLock = fs.existsSync("package-lock.json");
+            let lockRoot = null;
+            let lockResolved = null;
+            if (hasLock) {
+              const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+              lockRoot = lock.packages?.[""]?.devDependencies?.esbuild || null;
+              lockResolved = lock.packages?.["node_modules/esbuild"]?.version || null;
+            }
+            console.log(JSON.stringify({
+              packageJsonVite: pkg.dependencies?.vite || pkg.devDependencies?.vite || null,
+              packageJsonEsbuild: pkg.devDependencies?.esbuild || pkg.dependencies?.esbuild || null,
+              hasPackageLock: hasLock,
+              lockfileRootEsbuild: lockRoot,
+              lockfileResolvedEsbuild: lockResolved
+            }, null, 2));
+          '
+
       - name: Install dependencies
         shell: bash
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --no-audit --no-fund
           else
             npm install --no-audit --no-fund
           fi
